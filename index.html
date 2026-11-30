@@ -1973,6 +1973,22 @@
                         .catch(err => console.error('[emailjs] 結案通知失敗', err));
                 },
 
+                // 同事刪除任務時寄信給 Eva（任務在垃圾桶，可以還原）
+                notifyDeleted(t) {
+                    if (!t || !window.emailjs) return;
+                    if ((this.userEmail || '').toLowerCase() === this.DONE_NOTIFY_TO) return;   // 自己刪的不用通知自己
+                    try { if (!this._ejsInit) { emailjs.init(this.EMAILJS.pub); this._ejsInit = true; } } catch (e) { return; }
+                    const who = this.whoAmI(), title = t.title || t.titleEn || '(未命名)';
+                    const subject = '[任務刪除] ' + who + ' 刪除了：' + title + (t.company ? '｜' + t.company : '');
+                    const message = who + ' 在 ' + this.fmtTime(Date.now()) + ' 刪除了一項任務：\n\n'
+                        + '・' + title + (t.company ? '｜' + t.company : '') + '\n'
+                        + '  負責人：' + (t.assignee || '') + '　狀態：' + this.getStatusLabel(t.status) + '\n'
+                        + '  預計完成日：' + (this.dateText(t, 'deadline') || '未設定') + '\n\n'
+                        + '任務在垃圾桶裡，需要的話可以到任務追蹤表的「垃圾桶」還原。\nhttps://ttcistanbul.github.io/task/';
+                    emailjs.send(this.EMAILJS.service, this.EMAILJS.template, { to_email: this.DONE_NOTIFY_TO, subject, message })
+                        .catch(err => console.error('[emailjs] 刪除通知失敗', err));
+                },
+
                 // ===== 延期紀錄：預計完成日一改就記一筆（原定 → 改為、誰改的、是不是往後延） =====
                 deadlineChange(t, merged) {
                     const before = { deadline: (t.deadline || '').trim(), deadlineDate: t.deadlineDate || '' };
@@ -2663,6 +2679,7 @@
                     const t = this.allTasks.find(x => x.id === id);
                     if (!t || !confirm(this.L('確定要刪除這項任務嗎？（管理者可以從垃圾桶還原）', 'Delete this task? (Your manager can restore it)'))) return;
                     this.patchTask(t, { deleted: true, deletedAt: Date.now(), deletedBy: this.whoAmI() });
+                    this.notifyDeleted(t);
                 },
 
                 exportCSV() {
