@@ -197,7 +197,20 @@
         <span><i class="fa-regular fa-eye"></i> 正在以 <b x-text="previewAs"></b> 的身分預覽（他看到的就是這樣；你在這裡做的修改會真的存檔）</span>
         <button type="button" @click="startPreview('')" class="bg-white/90 text-xs font-bold px-3 py-1 rounded-lg" style="min-height:32px;color:#9a4a22">結束預覽</button>
     </div>
-    <div x-show="isManager && trMsg" x-cloak class="no-print text-xs px-4 py-1.5 text-center" :class="trError ? 'bg-rose-100 text-rose-800' : 'bg-teal-50 text-teal-800'" x-text="trMsg"></div>
+    <!-- 自動翻譯：通關密碼、同步按鈕和結果訊息放在同一列（只有管理者看得到） -->
+    <div x-show="isManager && !previewAs" x-cloak class="no-print text-xs px-4 py-2 flex flex-wrap items-center justify-center gap-2 border-b"
+         :class="trError || !trPass ? 'bg-rose-50 border-rose-200 text-rose-800' : 'bg-teal-50 border-teal-100 text-teal-800'">
+        <span class="font-bold"><i class="fa-solid fa-language"></i> 自動翻譯（中↔英）</span>
+        <span class="inline-flex items-center gap-1">
+            <input :type="trShow ? 'text' : 'password'" x-model="trPass" @change="saveTrPass()" @keydown.enter.prevent="saveTrPass()" placeholder="通關密碼（和傾倒 App 一樣）" class="text-xs px-2 py-1 rounded-lg border border-slate-300 bg-white w-52 text-slate-800" style="min-height:30px">
+            <button type="button" @click="trShow = !trShow" class="px-2 py-1 rounded-lg bg-white/70 border border-slate-200 text-slate-600" style="min-height:30px" :title="trShow ? '隱藏密碼' : '顯示密碼'"><i class="fa-regular" :class="trShow ? 'fa-eye-slash' : 'fa-eye'"></i></button>
+        </span>
+        <button type="button" @click="saveTrPass()" :disabled="_trBusy" class="font-semibold px-3 py-1 rounded-lg bg-white border border-slate-300 text-slate-700 disabled:opacity-60" style="min-height:30px">
+            <i class="fa-solid" :class="_trBusy ? 'fa-spinner fa-spin' : 'fa-rotate'"></i> <span x-text="_trBusy ? '同步中…' : '現在同步翻譯'"></span>
+        </button>
+        <span x-show="trMsg" class="font-semibold" x-text="trMsg"></span>
+        <span x-show="!trMsg && !trPass" class="font-semibold">還沒填通關密碼：新任務不會自動翻成英文，同事會看到中文。</span>
+    </div>
 
     <div class="min-h-full flex flex-col">
         <!-- Top Navigation / Header -->
@@ -609,11 +622,6 @@
                                 <button type="button" @click="removeMember(m.name)" class="p-1.5 rounded-lg hover:bg-white/60" :title="'移除 ' + m.name"><i class="fa-solid fa-xmark"></i></button>
                             </span>
                         </template>
-                    </div>
-                    <div class="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-200">
-                        <span class="text-xs font-bold text-slate-600"><i class="fa-solid fa-language"></i> 自動翻譯（中↔英）通關密碼</span>
-                        <input type="password" x-model="trPass" @change="saveTrPass()" placeholder="和傾倒 App 一樣的通關密碼" class="text-xs px-2 py-1 rounded-lg border border-slate-300 bg-white w-56" style="min-height:32px">
-                        <button type="button" @click="syncTranslations(true)" class="text-xs bg-white border border-slate-300 px-3 py-1 rounded-lg" style="min-height:32px">現在同步翻譯</button>
                     </div>
                     <details class="rounded-xl border border-slate-200 bg-white px-3 py-2">
                         <summary class="text-xs font-bold text-slate-700 cursor-pointer"><i class="fa-solid fa-lock"></i> 資料庫權限規則（真正鎖住：同事只能讀寫自己的任務）</summary>
@@ -1415,6 +1423,7 @@
                 TR_FIELDS: ['title', 'currentStatus', 'proposedSolution', 'managerNotes'],
                 trPass: (function () { try { return localStorage.getItem('task_tr_pass') || ''; } catch (e) { return ''; } })(),
                 trMsg: '',
+                trShow: false,
                 trError: false,
                 _trBusy: false,
                 _trTimer: null,
@@ -1573,8 +1582,9 @@
                 // 比對每個欄位上次翻譯時的中英對照（sync），決定要翻成英文還是翻回中文
                 async syncTranslations(force) {
                     if (!this.isManager) return;
-                    if (!this.trPass) { this.trError = false; this.trMsg = force ? '請先在「人物」面板填翻譯通關密碼' : ''; return; }
-                    if (this._trBusy) return;
+                    if (!this.trPass) { this.trError = !!force; this.trMsg = force ? '請先在左邊填通關密碼，再按同步' : ''; return; }
+                    if (force) { this.trError = false; this.trMsg = '檢查中…'; }
+                    if (this._trBusy) { if (force) this.trMsg = '上一次同步還在進行，請稍等'; return; }
                     if (!force && this._trFailAt && Date.now() - this._trFailAt < 60000) return;
                     this._trBusy = true;
                     try {
@@ -1623,7 +1633,10 @@
                         if (this.trMsg) setTimeout(() => { if (!this._trBusy && !this.trError) this.trMsg = ''; }, 4000);
                     } catch (err) {
                         this._trFailAt = Date.now(); this.trError = true;
-                        this.trMsg = '自動翻譯失敗：' + (err.message || err) + '（一分鐘後重試，或到「人物」面板按「現在同步翻譯」）';
+                        const m = String(err.message || err);
+                        this.trMsg = /401|403|pass|密碼|unauthor/i.test(m)
+                            ? '通關密碼不對（' + m + '）：請確認密碼後再按同步'
+                            : '自動翻譯失敗：' + m + '（一分鐘後會自動重試，也可以按左邊的同步）';
                     } finally { this._trBusy = false; }
                 },
 
