@@ -4,7 +4,12 @@ name: Daily task reminder
 on:
   schedule:
     - cron: '13 5 * * 1-5'
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      test:
+        description: '測試模式：所有信只寄給 Eva'
+        type: boolean
+        default: true
 
 jobs:
   remind:
@@ -20,4 +25,5 @@ jobs:
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
           EMAILJS_PRIVATE_KEY: ${{ secrets.EMAILJS_PRIVATE_KEY }}
           REMIND_CC: ${{ secrets.REMIND_CC }}
+          REMIND_TEST: ${{ inputs.test == true && 'true' || 'false' }}
         run: python scripts/tracker_jobs.py remind

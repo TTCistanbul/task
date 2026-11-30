@@ -146,6 +146,11 @@ def ejs(k):
 
 
 def send(to, subject, message):
+    # 測試模式：所有信都改寄給總表收件人，主旨加 [測試]
+    if os.environ.get("REMIND_TEST") == "true":
+        real = to
+        to = os.environ.get("REMIND_CC") or "evatzeng@taitra.org.tw"
+        subject = f"[測試｜原收件人 {real}] {subject}"
     payload = {
         "service_id": ejs("EMAILJS_SERVICE_ID"),
         "template_id": ejs("EMAILJS_TEMPLATE_ID"),
