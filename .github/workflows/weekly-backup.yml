@@ -1,0 +1,44 @@
+name: Weekly encrypted backup
+
+# 每週日 Türkiye 時間 22:17 把任務與一對一面談匯出，用 BACKUP_PASSWORD 加密後存到 backups 分支。
+# 這個 repo 是公開的，所以只存加密檔；沒有密碼的人打不開。
+on:
+  schedule:
+    - cron: '17 19 * * 0'
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install firebase-admin requests
+      - name: Export Firestore
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          BACKUP_PASSWORD: ${{ secrets.BACKUP_PASSWORD }}
+        run: python scripts/tracker_jobs.py backup
+      - name: Encrypt and save to backups branch
+        env:
+          BACKUP_PASSWORD: ${{ secrets.BACKUP_PASSWORD }}
+        run: |
+          D=$(TZ=Europe/Istanbul date +%Y-%m-%d)
+          openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -in backup-plain.json -out "/tmp/task-backup-$D.json.enc" -pass env:BACKUP_PASSWORD
+          rm -f backup-plain.json
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          if git ls-remote --exit-code --heads origin backups >/dev/null; then
+            git fetch --depth=1 origin backups && git checkout backups
+          else
+            git checkout --orphan backups && git rm -rfq . && echo "加密備份，解密方法見 main 分支的 README-automation.md" > README.md && git add README.md
+          fi
+          mkdir -p backups && mv "/tmp/task-backup-$D.json.enc" backups/
+          # 只留最近 26 份（約半年）
+          ls -1 backups/*.enc | sort | head -n -26 | xargs -r git rm -q
+          git add backups && git commit -qm "Backup $D" && git push origin backups

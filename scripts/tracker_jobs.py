@@ -1,0 +1,229 @@
+#!/usr/bin/env python3
+"""
+任務追蹤表的排程工作（GitHub Actions 執行）
+
+  python scripts/tracker_jobs.py remind   # 每個工作日早上：寄到期／卡住／沒完成日提醒
+  python scripts/tracker_jobs.py backup   # 每週：把 Firestore 匯出成 JSON，再加密
+
+需要的 GitHub Secrets（Settings → Secrets and variables → Actions）：
+  FIREBASE_SERVICE_ACCOUNT  Firebase 服務帳戶金鑰（整個 JSON 內容）
+  EMAILJS_SERVICE_ID / EMAILJS_TEMPLATE_ID / EMAILJS_PUBLIC_KEY / EMAILJS_PRIVATE_KEY
+                            （remind 用；範本要有 {{to_email}} {{subject}} {{message}} 三個變數）
+  BACKUP_PASSWORD           （backup 用；加密備份的密碼）
+  REMIND_CC                 （可選）總表寄給誰，預設 evatzeng@taitra.org.tw
+
+提醒的規則跟網頁上的「需要注意的任務」視窗一樣：
+  已過期、今天到期、3 天內到期、等待中超過 7 天、沒有預計完成日（只寄總表，不寄同事）
+"""
+import datetime as dt
+import json
+import os
+import re
+import sys
+from pathlib import Path
+
+import requests
+
+TRT = dt.timezone(dt.timedelta(hours=3))
+ADMINS = {"evatzeng@taitra.org.tw", "tasha@taitra.org.tw"}
+SITE = "https://ttcistanbul.github.io/task/"
+
+
+def db():
+    import firebase_admin
+    from firebase_admin import credentials, firestore
+    raw = os.environ.get("FIREBASE_SERVICE_ACCOUNT", "").strip()
+    if not raw:
+        sys.exit("::error::缺少 FIREBASE_SERVICE_ACCOUNT secret，請照 README-automation.md 設定")
+    firebase_admin.initialize_app(credentials.Certificate(json.loads(raw)))
+    return firestore.client()
+
+
+def today():
+    return dt.datetime.now(TRT).date()
+
+
+def parse_due(text, ref):
+    """跟網頁的 parseDueDate 一樣：MM/DD 或 DD.MM，沒寫年份就取離今天最近的那一年。"""
+    if not text:
+        return None
+    m = re.search(r"(\d{1,2})/(\d{1,2})", text)
+    if m:
+        month, day = int(m[1]), int(m[2])
+    else:
+        m = re.search(r"(\d{1,2})\.(\d{1,2})", text)
+        if not m:
+            return None
+        day, month = int(m[1]), int(m[2])
+    cands = []
+    for y in (ref.year - 1, ref.year, ref.year + 1):
+        try:
+            cands.append(dt.date(y, month, day))
+        except ValueError:
+            pass
+    return min(cands, key=lambda d: abs((d - ref).days)) if cands else None
+
+
+def due_date(t, ref):
+    iso = t.get("deadlineDate") or ""
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", iso):
+        return dt.date.fromisoformat(iso)
+    return parse_due(t.get("deadline") or "", ref)
+
+
+def ms(v):
+    if v is None:
+        return None
+    if isinstance(v, (int, float)):
+        return v
+    if hasattr(v, "timestamp"):
+        return v.timestamp() * 1000
+    return None
+
+
+def pending_days(t):
+    since = t.get("pendingSince")
+    if not since:
+        hits = [e for e in (t.get("log") or []) if e.get("status") == "Pending"]
+        since = hits[-1].get("at") if hits else ms(t.get("updatedAt"))
+    if not since:
+        return 0
+    return int((dt.datetime.now(dt.timezone.utc).timestamp() * 1000 - since) // 86400000)
+
+
+def classify(tasks, ref):
+    """回傳 {assignee: [(section, line), ...]}"""
+    out = {}
+    for t in tasks:
+        if t.get("deleted") or t.get("status") == "Completed":
+            continue
+        who = t.get("assignee") or "?"
+        title = t.get("titleEn") or t.get("title") or "(untitled)"
+        if t.get("company"):
+            title += f" ({t['company']})"
+        d = due_date(t, ref)
+        item = None
+        if d is not None:
+            days = (d - ref).days
+            if days < 0:
+                item = ("overdue", f"{title}: deadline {d:%d %b}, {-days} day(s) overdue")
+            elif days == 0:
+                item = ("today", f"{title}: due today")
+            elif days <= 3:
+                item = ("soon", f"{title}: deadline {d:%d %b}, in {days} day(s)")
+        if t.get("status") == "Pending":
+            n = pending_days(t)
+            if n >= 7:
+                w = t.get("waitingForEn") or t.get("waitingFor") or "not specified"
+                out.setdefault(who, []).append(("stuck", f"{title}: waiting {n} days (for: {w})"))
+        if item:
+            out.setdefault(who, []).append(item)
+        if d is None:
+            out.setdefault(who, []).append(("nodate", f"{title}: no deadline set"))
+    return out
+
+
+SECTION_EN = [("overdue", "Overdue"), ("today", "Due today"), ("soon", "Due within 3 days"),
+              ("stuck", "Waiting 7+ days"), ("nodate", "No deadline set")]
+SECTION_ZH = {"overdue": "已過期", "today": "今天到期", "soon": "3 天內到期", "stuck": "等待中超過 7 天", "nodate": "沒有預計完成日"}
+
+
+def body_for(items, sections):
+    parts = []
+    for key, name in sections:
+        lines = [l for k, l in items if k == key]
+        if lines:
+            parts.append(f"{name}:\n" + "\n".join(f"  - {l}" for l in lines))
+    return "\n\n".join(parts)
+
+
+def send(to, subject, message):
+    payload = {
+        "service_id": os.environ["EMAILJS_SERVICE_ID"],
+        "template_id": os.environ["EMAILJS_TEMPLATE_ID"],
+        "user_id": os.environ["EMAILJS_PUBLIC_KEY"],
+        "accessToken": os.environ["EMAILJS_PRIVATE_KEY"],
+        "template_params": {"to_email": to, "subject": subject, "message": message},
+    }
+    r = requests.post("https://api.emailjs.com/api/v1.0/email/send", json=payload, timeout=30)
+    if r.status_code != 200:
+        raise RuntimeError(f"EmailJS {r.status_code}: {r.text[:200]}")
+
+
+def remind():
+    missing = [k for k in ("EMAILJS_SERVICE_ID", "EMAILJS_TEMPLATE_ID", "EMAILJS_PUBLIC_KEY", "EMAILJS_PRIVATE_KEY")
+               if not os.environ.get(k)]
+    if missing:
+        sys.exit(f"::error::缺少 secrets：{', '.join(missing)}，請照 README-automation.md 設定")
+    ref = today()
+    if ref.weekday() >= 5:
+        print("週末不寄提醒")
+        return
+    client = db()
+    docs = list(client.collection("taskTracker").stream())
+    members = next((d.to_dict().get("members", []) for d in docs if d.id == "_members"), [])
+    emails = {m.get("name"): (m.get("email") or "").strip().lower() for m in members}
+    tasks = [d.to_dict() for d in docs if not d.id.startswith("_")]
+    by_person = classify(tasks, ref)
+
+    sent, errors = [], []
+    staff_sections = [s for s in SECTION_EN if s[0] != "nodate"]   # 沒完成日的只給管理者看
+    for name, items in by_person.items():
+        to = emails.get(name, "")
+        msg_items = [i for i in items if i[0] != "nodate"]
+        if not to or to in ADMINS or not msg_items:
+            continue
+        body = (f"Hi {name},\n\nGood morning! These tasks on the tracker need your attention today:\n\n"
+                f"{body_for(msg_items, staff_sections)}\n\n"
+                f"Please update the status (or the deadline, with a reason) in the tracker:\n{SITE}\n\nThank you!")
+        try:
+            send(to, f"[Task reminder] {len(msg_items)} task(s) need attention", body)
+            sent.append(f"{name}（{len(msg_items)} 項）")
+        except Exception as e:
+            errors.append(f"{name}: {e}")
+
+    # 給管理者的總表（中文）
+    summary_to = os.environ.get("REMIND_CC") or "evatzeng@taitra.org.tw"
+    if by_person:
+        lines = []
+        for name, items in sorted(by_person.items()):
+            lines.append(f"【{name}】")
+            for key, zh in SECTION_ZH.items():
+                l = [x for k, x in items if k == key]
+                if l:
+                    lines.append(f"  {zh}：")
+                    lines += [f"    - {x}" for x in l]
+            lines.append("")
+        head = f"今天已寄提醒給：{'、'.join(sent) if sent else '（沒有人需要提醒）'}"
+        if errors:
+            head += "\n寄送失敗：" + "；".join(errors)
+        try:
+            send(summary_to, f"[任務追蹤表] {ref:%m/%d} 需要注意的任務總表",
+                 head + "\n\n" + "\n".join(lines) + f"\n{SITE}")
+        except Exception as e:
+            errors.append(f"總表: {e}")
+    print("已寄：", sent, "錯誤：", errors)
+    if errors:
+        sys.exit(1)
+
+
+def backup():
+    pw = os.environ.get("BACKUP_PASSWORD", "")
+    if not pw:
+        sys.exit("::error::缺少 BACKUP_PASSWORD secret，請照 README-automation.md 設定")
+    client = db()
+
+    def dump(col):
+        return {d.id: d.to_dict() for d in client.collection(col).stream()}
+
+    data = {"exported_at": dt.datetime.now(TRT).isoformat(),
+            "taskTracker": dump("taskTracker"),
+            "oneOnOne": dump("oneOnOne")}
+    out = Path("backup-plain.json")
+    out.write_text(json.dumps(data, ensure_ascii=False, indent=1, default=str), encoding="utf-8")
+    n = len(data["taskTracker"]) - (1 if "_members" in data["taskTracker"] else 0)
+    print(f"匯出 {n} 筆任務、{len(data['oneOnOne'])} 筆一對一面談")
+
+
+if __name__ == "__main__":
+    {"remind": remind, "backup": backup}[sys.argv[1]]()

@@ -73,6 +73,8 @@
         html body .due-item .d{ font-size:12px; }
         html body .due-over .due-sec{ color:#9a4a22; } html body .due-over .dot{ background:#c8693c; } html body .due-over .due-list{ background:#f9ece4; border-color:#ecd2c2; } html body .due-over .d{ color:#9a4a22; }
         html body .due-today .due-sec{ color:#7a5410; } html body .due-today .dot{ background:#c08a2e; } html body .due-today .due-list{ background:#f8efdc; border-color:#ecd9b3; } html body .due-today .d{ color:#7a5410; }
+        html body .due-stuck .due-sec{ color:#8a3b5a; } html body .due-stuck .dot{ background:#a8507a; } html body .due-stuck .due-list{ background:#f6e9ef; border-color:#e6c9d6; } html body .due-stuck .d{ color:#8a3b5a; }
+        html body .due-nodate .due-sec{ color:#4b5563; } html body .due-nodate .dot{ background:#6b7280; } html body .due-nodate .due-list{ background:#f1f2f4; border-color:#d9dce1; } html body .due-nodate .d{ color:#4b5563; }
         html body .due-soon .due-sec{ color:#24605f; } html body .due-soon .dot{ background:#24605f; } html body .due-soon .due-list{ background:#eaf5f3; border-color:#c3dedb; } html body .due-soon .d{ color:#24605f; }
         html body .due-btns{ display:flex; gap:8px; padding:14px 12px 6px; }
         html body .due-btns button{ flex:1; border-radius:12px; font-size:14px; }
@@ -447,6 +449,32 @@
                         </span>
                     </template>
                 </div>
+                <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 mt-4 text-center">
+                    <div class="rounded-xl bg-slate-50 border border-slate-100 py-2"><div class="text-lg font-extrabold" style="color:#1f4b4f" x-text="report.rate === null ? '—' : report.rate + '%'"></div><div class="text-[11px] text-slate-500" x-text="L('準時結案率', 'On-time rate')"></div></div>
+                    <div class="rounded-xl bg-slate-50 border border-slate-100 py-2"><div class="text-lg font-extrabold text-slate-700" x-text="report.created + ' / ' + report.items.length"></div><div class="text-[11px] text-slate-500" x-text="L('本期新增 / 結案', 'New / closed')"></div></div>
+                    <div class="rounded-xl border py-2" :class="report.overdue ? 'bg-rose-50 border-rose-200' : 'bg-slate-50 border-slate-100'"><div class="text-lg font-extrabold" :class="report.overdue ? 'text-rose-700' : 'text-slate-700'" x-text="report.overdue"></div><div class="text-[11px] text-slate-500" x-text="L('目前逾期', 'Overdue now')"></div></div>
+                    <div class="rounded-xl border py-2" :class="report.stuck ? 'bg-amber-50 border-amber-200' : 'bg-slate-50 border-slate-100'"><div class="text-lg font-extrabold" :class="report.stuck ? 'text-amber-800' : 'text-slate-700'" x-text="report.stuck"></div><div class="text-[11px] text-slate-500" x-text="L('卡住超過 7 天', 'Stuck 7+ days')"></div></div>
+                </div>
+                <div x-show="!asStaff && report.rows.length" class="mt-3 overflow-x-auto">
+                    <table class="w-full text-xs text-center">
+                        <thead class="text-slate-500"><tr>
+                            <th class="text-left py-1 font-semibold">成員</th><th class="font-semibold">結案</th><th class="font-semibold">準時率</th><th class="font-semibold">新增</th><th class="font-semibold">目前逾期</th><th class="font-semibold">卡住 7 天+</th><th class="font-semibold">進行中任務累計延期</th>
+                        </tr></thead>
+                        <tbody class="divide-y divide-slate-100">
+                            <template x-for="r in report.rows" :key="r.name">
+                                <tr>
+                                    <td class="text-left py-1.5"><span class="px-2 py-0.5 rounded-md font-bold" :style="badgeStyle(r.name)" x-text="r.name"></span></td>
+                                    <td x-text="r.closed"></td>
+                                    <td x-text="r.rate === null ? '—' : r.rate + '%（' + r.onTime + '/' + r.withDl + '）'"></td>
+                                    <td x-text="r.created"></td>
+                                    <td :class="r.overdue ? 'text-rose-700 font-bold' : ''" x-text="r.overdue"></td>
+                                    <td :class="r.stuck ? 'text-amber-800 font-bold' : ''" x-text="r.stuck"></td>
+                                    <td :class="r.postponed ? 'text-rose-700 font-bold' : ''" x-text="r.postponed ? r.postponed + ' 次' : '0'"></td>
+                                </tr>
+                            </template>
+                        </tbody>
+                    </table>
+                </div>
                 <p x-show="!report.items.length" class="text-sm text-slate-500 mt-3" x-text="L('這段期間還沒有結案的任務。', 'Nothing closed in this period yet.')"></p>
                 <details x-show="report.items.length" class="mt-3">
                     <summary class="text-xs font-bold cursor-pointer" style="color:#24605f" x-text="L('看明細', 'Show details')"></summary>
@@ -460,7 +488,7 @@
                         </template>
                     </ul>
                 </details>
-                <p class="text-[11px] text-slate-400 mt-2" x-text="L('依打勾結案的時間計算（伊斯坦堡時間，週一開始）。舊任務沒有打勾時間，用最後更新時間估計，明細標「約」；完全沒有時間記錄的不會算進來。', 'Based on when tasks were checked as closed (Istanbul time, weeks start Monday). Older tasks use their last update time (marked ~).')"></p>
+                <p class="text-[11px] text-slate-400 mt-2" x-text="L('依打勾結案的時間計算（伊斯坦堡時間，週一開始）。舊任務沒有打勾時間，用最後更新時間估計，明細標「約」；完全沒有時間記錄的不會算進來。準時率只算有預計完成日的任務；「目前逾期」「卡住」是現在的狀況，不分期間；延期次數從這次更新後開始記錄。', 'Based on when tasks were checked as closed (Istanbul time, weeks start Monday). Older tasks use their last update time (marked ~).')"></p>
             </section>
 
             <!-- Main Filter Bar & Active/Archived Tabs -->
@@ -689,6 +717,7 @@
                                     <div class="font-semibold text-rose-600 flex items-center gap-1 mt-0.5">
                                         <i class="fa-regular fa-clock"></i>
                                         <span x-text="(grp.deadline || L('未設定', 'N/A')) + (grp.sameDates ? '' : L(' 起', ' (earliest)'))"></span>
+                                        <span x-show="groupPostpones(grp)" class="ml-1 inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold bg-rose-100 text-rose-700" x-text="L('已延期 ' + groupPostpones(grp) + ' 次', 'Postponed ' + groupPostpones(grp) + 'x')"></span>
                                     </div>
                                 </div>
                                 <button @click.stop="openGroupEdit(grp)" class="no-print ml-auto inline-flex items-center gap-1 px-2.5 py-1.5 text-slate-500 hover:text-indigo-700 hover:bg-indigo-50 rounded-lg transition" title="一次修改整組的名稱、日期、負責人 / Edit the whole group">
@@ -718,6 +747,10 @@
                                                 <span class="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-bold" :class="getStatusBadgeClass(sub.status)">
                                                     <span x-text="getStatusLabel(sub.status)"></span>
                                                 </span>
+                                                <span x-show="sub.status === 'Pending'" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold bg-amber-50 text-amber-800 border border-amber-200" :title="L('從 ', 'Since ') + fmtTime(pendingSinceOf(sub))">
+                                                    <i class="fa-regular fa-hourglass-half"></i><span x-text="(waitingOf(sub) ? L('等：', 'For: ') + waitingOf(sub) + ' · ' : '') + L(pendingDays(sub) + ' 天', pendingDays(sub) + 'd')"></span>
+                                                </span>
+                                                <span x-show="postponeCount(sub)" class="ml-1 inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold bg-rose-100 text-rose-700" x-text="L('已延期 ' + postponeCount(sub) + ' 次', 'Postponed ' + postponeCount(sub) + 'x')"></span>
                                             </div>
                                             <div class="flex flex-wrap items-center gap-y-1 gap-x-4 text-xs text-slate-600">
                                                 <div class="flex items-center gap-1" x-show="sub.contact">
@@ -761,7 +794,7 @@
                                         <div x-show="(sub.log || []).length" class="bg-white p-3 rounded-xl border border-slate-200/80 md:col-span-3">
                                             <div class="text-[11px] font-bold text-slate-600 mb-1"><i class="fa-solid fa-clock-rotate-left"></i> <span x-text="L('進度紀錄（最新在上）', 'Progress history (newest first)')"></span></div>
                                             <template x-for="(e, i) in [...(sub.log || [])].reverse().slice(0, 8)" :key="i">
-                                                <div class="text-xs text-slate-600 py-0.5"><span class="text-slate-400" x-text="fmtTime(e.at) + (e.by ? ' · ' + e.by : '')"></span> <span class="font-semibold" x-show="e.status" x-text="getStatusLabel(e.status)"></span> <span x-text="e.text || ''"></span></div>
+                                                <div class="text-xs text-slate-600 py-0.5"><span class="text-slate-400" x-text="fmtTime(e.at) + (e.by ? ' · ' + e.by : '')"></span> <span class="font-semibold" x-show="e.status" x-text="getStatusLabel(e.status)"></span> <span x-text="logText(e)"></span></div>
                                             </template>
                                         </div>
                                     </div>
@@ -799,6 +832,9 @@
                                               :class="getStatusBadgeClass(task.status)">
                                             <span x-text="getStatusLabel(task.status)"></span>
                                         </span>
+                                                <span x-show="task.status === 'Pending'" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold bg-amber-50 text-amber-800 border border-amber-200" :title="L('從 ', 'Since ') + fmtTime(pendingSinceOf(task))">
+                                                    <i class="fa-regular fa-hourglass-half"></i><span x-text="(waitingOf(task) ? L('等：', 'For: ') + waitingOf(task) + ' · ' : '') + L(pendingDays(task) + ' 天', pendingDays(task) + 'd')"></span>
+                                                </span>
 
                                         <!-- Task / Project Title -->
                                         <h3 class="text-base font-bold text-slate-800" :class="{'line-through text-slate-400': task.status === 'Completed'}" x-text="tx(task, 'title')"></h3>
@@ -845,6 +881,7 @@
                                     <div class="font-semibold text-rose-600 flex items-center gap-1 mt-0.5">
                                         <i class="fa-regular fa-clock"></i>
                                         <span x-text="dateText(task, 'deadline') || L('未設定', 'N/A')"></span>
+                                        <span x-show="postponeCount(task)" class="ml-1 inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold bg-rose-100 text-rose-700" x-text="L('已延期 ' + postponeCount(task) + ' 次', 'Postponed ' + postponeCount(task) + 'x')"></span>
                                     </div>
                                 </div>
 
@@ -898,7 +935,7 @@
                             <div x-show="(task.log || []).length" class="bg-white p-3 rounded-xl border border-slate-200/80">
                                 <div class="text-[11px] font-bold text-slate-600 mb-1"><i class="fa-solid fa-clock-rotate-left"></i> <span x-text="L('進度紀錄（最新在上）', 'Progress history (newest first)')"></span></div>
                                 <template x-for="(e, i) in [...(task.log || [])].reverse().slice(0, 8)" :key="i">
-                                    <div class="text-xs text-slate-600 py-0.5"><span class="text-slate-400" x-text="fmtTime(e.at) + (e.by ? ' · ' + e.by : '')"></span> <span class="font-semibold" x-show="e.status" x-text="getStatusLabel(e.status)"></span> <span x-text="e.text || ''"></span></div>
+                                    <div class="text-xs text-slate-600 py-0.5"><span class="text-slate-400" x-text="fmtTime(e.at) + (e.by ? ' · ' + e.by : '')"></span> <span class="font-semibold" x-show="e.status" x-text="getStatusLabel(e.status)"></span> <span x-text="logText(e)"></span></div>
                                 </template>
                             </div>
                         </div>
@@ -954,6 +991,10 @@
                                     <option value="Pending">等待中、卡關中 / Awaiting or Pending</option>
                                     <option value="Completed">已結案、已完成 / Completed or Closed</option>
                                 </select>
+                            </div>
+                            <div x-show="form.status === 'Pending'" class="sm:col-span-2">
+                                <label class="block text-xs font-bold text-amber-900 mb-1" x-text="L('在等誰／等什麼？*', 'Waiting for whom / what? *')"></label>
+                                <input type="text" x-model="form.waitingFor" :placeholder="L('例：等客戶回報價、等 Tasha 核准', 'e.g. waiting for the buyer\'s quote')" class="w-full text-sm p-2.5 bg-amber-50/50 border border-amber-300 rounded-xl focus:ring-2 focus:ring-amber-400 focus:outline-none">
                             </div>
                         </div>
 
@@ -1029,7 +1070,7 @@
                         <div>
                             <label class="block text-xs font-bold text-amber-900 mb-1">補充說明與備註 / Remarks & Notes</label>
                             <textarea x-show="!asStaff" x-model="form.managerNotes" rows="2" placeholder="填寫補充說明、驗收標準或交接注意事項..." class="w-full text-sm p-2.5 bg-amber-50/50 border border-amber-200 rounded-xl focus:ring-2 focus:ring-sky-500 focus:outline-none"></textarea>
-                            <textarea x-show="asStaff" x-model="form.managerNotesEn" rows="2" placeholder="Notes" class="w-full text-sm p-2.5 bg-amber-50/50 border border-amber-200 rounded-xl focus:ring-2 focus:ring-sky-500 focus:outline-none"></textarea>
+                            <p x-show="asStaff" class="w-full text-sm p-2.5 bg-amber-50/30 border border-amber-100 rounded-xl text-slate-600 whitespace-pre-line" x-text="(form.managerNotesEn || form.managerNotes || '—') + '\n\n(Set by your manager — please write your updates in Current status.)'"></p>
                         </div>
 
                         <details x-show="!asStaff" class="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2">
@@ -1080,6 +1121,10 @@
                                     <option value="In Progress">進行中 / In Progress</option>
                                     <option value="Pending">等待中、卡關中 / Awaiting</option>
                                 </select>
+                            </div>
+                            <div x-show="ng.status === 'Pending'" class="sm:col-span-2">
+                                <label class="block text-xs font-bold text-amber-900 mb-1" x-text="L('在等誰／等什麼？*', 'Waiting for whom / what? *')"></label>
+                                <input type="text" x-model="ng.waitingFor" :placeholder="L('例：等客戶回報價、等 Tasha 核准', 'e.g. waiting for the buyer\'s quote')" class="w-full text-sm p-2.5 bg-amber-50/50 border border-amber-300 rounded-xl focus:ring-2 focus:ring-amber-400 focus:outline-none">
                             </div>
                         </div>
                         <div>
@@ -1189,6 +1234,10 @@
                                 <option value="Completed">已結案 / Closed</option>
                             </select>
                         </div>
+                            <div x-show="gEdit.status === 'Pending'">
+                                <label class="block text-xs font-bold text-amber-900 mb-1" x-text="L('在等誰／等什麼？*', 'Waiting for whom / what? *')"></label>
+                                <input type="text" x-model="gEdit.waitingFor" :placeholder="L('例：等客戶回報價、等 Tasha 核准', 'e.g. waiting for the buyer\'s quote')" class="w-full text-sm p-2.5 bg-amber-50/50 border border-amber-300 rounded-xl focus:ring-2 focus:ring-amber-400 focus:outline-none">
+                            </div>
                         <div>
                             <label class="block text-xs font-bold text-slate-700 mb-1" x-text="L('重要性', 'Importance')"></label>
                             <span class="stars stars-lg">
@@ -1291,7 +1340,7 @@
                 <div class="due-head">
                     <i class="fa-regular fa-bell text-lg" style="color:#f3c9ad"></i>
                     <div class="flex-1">
-                        <div id="dueTitle" class="text-base font-bold" x-text="L('快到期的任務', 'Tasks due soon')"></div>
+                        <div id="dueTitle" class="text-base font-bold" x-text="L('需要注意的任務', 'Tasks that need attention')"></div>
                         <div class="sub" x-text="L('依預計完成日 · 今天 ', 'By target deadline · Today ') + todayLabel()"></div>
                     </div>
                 </div>
@@ -1313,7 +1362,7 @@
                                         <span x-show="d.stars" style="color:#e0a020" x-text="'★'.repeat(d.stars)"></span>
                                     </div>
                                     <div class="t" x-text="d.title + (d.count > 1 ? L('（' + d.count + ' 家）', ' (' + d.count + ')') : '')"></div>
-                                    <div class="d" x-text="L('預計完成日 ', 'Deadline ') + d.dateLabel + ' · ' + d.when"></div>
+                                    <div class="d" x-text="d.line || (L('預計完成日 ', 'Deadline ') + d.dateLabel + ' · ' + d.when)"></div>
                                 </button>
                                 <a x-show="canRemind" :href="emailOf(d.assignee) ? mailtoFor(d.assignee, [d]) : null" @click="if (!emailOf(d.assignee)) { $event.preventDefault(); alert(d.assignee + ' 還沒在「人物」填 email，沒辦法寄信提醒'); }"
                                    class="due-mail" :title="emailOf(d.assignee) ? '寄信提醒 ' + d.assignee : d.assignee + ' 沒有 email'" :aria-label="'寄信提醒 ' + d.assignee"
@@ -1808,9 +1857,12 @@
                         "        && resource.data.assigneeEmail == request.auth.token.email;\n" +
                         "      allow create: if isEmployee()\n" +
                         "        && request.resource.data.assigneeEmail == request.auth.token.email;\n" +
+                        "      // 不能改主管的補充說明；進度紀錄只能增加、不能刪（延期紀錄靠它）\n" +
                         "      allow update: if isEmployee()\n" +
                         "        && resource.data.assigneeEmail == request.auth.token.email\n" +
-                        "        && request.resource.data.assigneeEmail == request.auth.token.email;\n" +
+                        "        && request.resource.data.assigneeEmail == request.auth.token.email\n" +
+                        "        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['managerNotes', 'managerNotesEn'])\n" +
+                        "        && request.resource.data.get('log', []).size() >= resource.data.get('log', []).size();\n" +
                         "    }\n";
                 },
 
@@ -1852,9 +1904,23 @@
                 async patchTask(t, patch, extra = {}) {
                     const p = this.clean(patch);
                     const assignee = p.assignee || t.assignee;
+                    const { _log, ...rest } = extra || {};
+                    const entries = [...(_log || [])];
+                    if ('deadline' in p || 'deadlineDate' in p) {
+                        const ch = this.deadlineChange(t, { ...t, ...p });
+                        if (ch) entries.push(ch);
+                    }
+                    if ('status' in p && p.status !== t.status) {
+                        if (p.status === 'Pending') p.pendingSince = Date.now();
+                        else if (t.status === 'Pending') p.pendingSince = null;
+                    }
+                    if ('waitingFor' in p && (p.waitingFor || '').trim() && p.waitingFor !== t.waitingFor) {
+                        entries.push({ at: Date.now(), by: this.whoAmI(), kind: 'waiting', text: String(p.waitingFor).slice(0, 200) });
+                    }
+                    if (entries.length) rest.log = firebase.firestore.FieldValue.arrayUnion(...entries);
                     try {
                         await this._col.doc(String(t.id)).set({
-                            ...p, ...extra,
+                            ...p, ...rest,
                             assigneeEmail: this.isManager ? this.emailOf(assignee) : (this.userEmail || '').toLowerCase(),
                             updatedBy: this.userEmail,
                             updatedAt: firebase.firestore.FieldValue.serverTimestamp()
@@ -1872,13 +1938,51 @@
                     const e = { at: Date.now(), by: this.whoAmI() };
                     if (status) e.status = status;
                     if (text) e.text = String(text).slice(0, 300);
-                    return { log: firebase.firestore.FieldValue.arrayUnion(e) };
+                    return { _log: [e] };
                 },
+
+                // ===== 延期紀錄：預計完成日一改就記一筆（原定 → 改為、誰改的、是不是往後延） =====
+                deadlineChange(t, merged) {
+                    const before = { deadline: (t.deadline || '').trim(), deadlineDate: t.deadlineDate || '' };
+                    const after = { deadline: (merged.deadline || '').trim(), deadlineDate: merged.deadlineDate || '' };
+                    if (before.deadline === after.deadline && before.deadlineDate === after.deadlineDate) return null;
+                    const ots = this.dueTs(before, 'deadline'), nts = this.dueTs(after, 'deadline');
+                    if (ots === nts && isFinite(ots)) return null;            // 只是文字說明改了，日期沒變
+                    return {
+                        at: Date.now(), by: this.whoAmI(), kind: 'deadline',
+                        fromIso: before.deadlineDate, toIso: after.deadlineDate,
+                        from: before.deadline, to: after.deadline,
+                        later: isFinite(ots) && (!isFinite(nts) || nts > ots)   // 往後延（或把日期拿掉）才算延期
+                    };
+                },
+                postponeCount(t) { return (t && t.log || []).filter(e => e.kind === 'deadline' && e.later).length; },
+                groupPostpones(grp) { return Math.max(0, ...(grp.tasks || []).map(t => this.postponeCount(t))); },
+                logDate(iso, text) { return iso ? this.fmtIso(iso) : (text || this.L('未設定', 'none')); },
+                logText(e) {
+                    if (e.kind === 'deadline') {
+                        return this.L('預計完成日 ', 'Deadline ') + this.logDate(e.fromIso, e.from) + ' → ' + this.logDate(e.toIso, e.to)
+                            + (e.later ? this.L('（延後）', ' (postponed)') : '');
+                    }
+                    if (e.kind === 'waiting') return this.L('等待：', 'Waiting for: ') + (e.text || '');
+                    return e.text || '';
+                },
+
+                // 等待中：從哪天開始等（舊資料沒有 pendingSince，就用進度紀錄裡最後一次改成 Pending 的時間）
+                pendingSinceOf(t) {
+                    if (t.pendingSince) return t.pendingSince;
+                    const e = [...(t.log || [])].reverse().find(x => x.status === 'Pending');
+                    return e ? e.at : this.closedAt(t);
+                },
+                pendingDays(t) {
+                    const s = this.pendingSinceOf(t);
+                    return s ? Math.floor((Date.now() - s) / 864e5) : 0;
+                },
+                waitingOf(t) { return this.asStaff ? (t.waitingForEn || t.waitingFor || '') : (t.waitingFor || t.waitingForEn || ''); },
 
                 // ===== 新增大項：一次建好整組 =====
                 openNewGroup() {
                     this.ng = {
-                        title: '', lines: '', status: 'In Progress', stars: 0,
+                        title: '', lines: '', status: 'In Progress', stars: 0, waitingFor: '',
                         assignee: this.asStaff ? this.viewName : (this.selectedMember !== 'All' ? this.selectedMember : (this.memberNames[0] || '')),
                         checkpoint: '', checkpointDate: '', deadline: '', deadlineDate: ''
                     };
@@ -1889,6 +1993,10 @@
                     const g = this.clean(this.ng), lines = this.ngLines;
                     const title = (g.title || '').trim();
                     if (!title || !lines.length) return;
+                    if (g.status === 'Pending' && !(g.waitingFor || '').trim()) {
+                        alert(this.L('狀態是「等待中、卡關中」時，請填「在等誰／等什麼」。', 'Please fill in "Waiting for" when the status is Awaiting.'));
+                        return;
+                    }
                     const assignee = this.asStaff ? (this.myName || this.viewName) : g.assignee;
                     if (!assignee) return;
                     const base = Date.now(), gid = String(base), who = this.whoAmI();
@@ -1901,6 +2009,7 @@
                         checkpoint: (g.checkpoint || '').trim(), checkpointDate: g.checkpointDate || '',
                         deadline: (g.deadline || '').trim(), deadlineDate: g.deadlineDate || '',
                         currentStatus: '', proposedSolution: '', managerNotes: '',
+                        ...(g.status === 'Pending' ? { pendingSince: base, waitingFor: (g.waitingFor || '').trim() } : {}),
                         log: [{ at: base, by: who, status: g.status || 'In Progress' }]
                     })));
                     const key = assignee + '|g:' + gid;
@@ -1986,7 +2095,7 @@
                         deadline: same('deadline') ? (all[0].deadline || '') : '',
                         deadlineDate: same('deadline') ? (all[0].deadlineDate || '') : '',
                         mixedCp: !same('checkpoint'), mixedDl: !same('deadline'),
-                        status: '',
+                        status: '', waitingFor: '',
                         stars: grp.stars || 0
                     };
                     this.groupModal = true;
@@ -1994,6 +2103,10 @@
 
                 async saveGroupEdit() {
                     const g = this.clean(this.gEdit);
+                    if (g.status === 'Pending' && !(g.waitingFor || '').trim()) {
+                        alert(this.L('改成「等待中、卡關中」時，請填「在等誰／等什麼」。', 'Please fill in "Waiting for" when setting Awaiting.'));
+                        return;
+                    }
                     const all = this.groupMembers(g.key);
                     if (!all.length) { this.groupModal = false; return; }
                     const gid = all.find(t => t.groupId)?.groupId || String(Date.now());
@@ -2020,6 +2133,7 @@
                         const p = { ...patch };
                         let extra = {};
                         if (g.status && g.status !== t.status) { Object.assign(p, { status: g.status }, this.doneStamp(g.status, t)); extra = this.logEntry(g.status, ''); }
+                        if (g.status === 'Pending' && (g.waitingFor || '').trim()) p.waitingFor = g.waitingFor.trim();
                         return this.patchTask(t, p, extra);
                     }));
                 },
@@ -2142,10 +2256,30 @@
                         g.when = g.days < 0 ? this.L(`已過 ${-g.days} 天`, `${-g.days} day(s) overdue`) : g.days === 0 ? this.L('今天', 'today') : this.L(`還有 ${g.days} 天`, `in ${g.days} day(s)`);
                         return g;
                     }).sort((a, b) => a.days - b.days || (b.stars - a.stars));
+                    // 卡住超過 7 天的「等待中」：不管有沒有填完成日都列出來
+                    const stuckMap = new Map();
+                    this.tasks.filter(t => t.status === 'Pending' && this.pendingDays(t) >= 7).forEach(t => {
+                        const k = this.groupKey(t), n = this.pendingDays(t), w = this.waitingOf(t);
+                        const g = stuckMap.get(k);
+                        if (!g) stuckMap.set(k, { key: k, assignee: t.assignee, title: this.tx(t, 'title'), count: 1, stars: t.stars || 0, ids: [t.id], n,
+                            line: this.L(`已等待 ${n} 天`, `Waiting ${n} days`) + (w ? this.L('：', ': ') + w : this.L('（沒寫在等誰）', ' (no reason given)')),
+                            mailWhen: `waiting ${n} days${w ? ' for ' + w : ''}` });
+                        else { g.count++; g.ids.push(t.id); }
+                    });
+                    // 沒有預計完成日的進行中任務：到期提醒永遠抓不到，所以另外列
+                    const nodateMap = new Map();
+                    this.tasks.filter(t => t.status !== 'Completed' && !isFinite(this.dueTs(t, 'deadline'))).forEach(t => {
+                        const k = this.groupKey(t), g = nodateMap.get(k);
+                        if (!g) nodateMap.set(k, { key: k, assignee: t.assignee, title: this.tx(t, 'title'), count: 1, stars: t.stars || 0, ids: [t.id],
+                            line: this.L('還沒設定預計完成日', 'No deadline set'), mailWhen: 'no deadline set yet' });
+                        else { g.count++; g.ids.push(t.id); }
+                    });
                     return [
                         { cls: 'due-over', name: this.L('已過期', 'Overdue'), items: list.filter(g => g.days < 0) },
                         { cls: 'due-today', name: this.L('今天到期', 'Due today'), items: list.filter(g => g.days === 0) },
-                        { cls: 'due-soon', name: this.L('3 天內', 'Within 3 days'), items: list.filter(g => g.days > 0) }
+                        { cls: 'due-soon', name: this.L('3 天內', 'Within 3 days'), items: list.filter(g => g.days > 0) },
+                        { cls: 'due-stuck', name: this.L('卡住超過 7 天', 'Stuck 7+ days'), items: [...stuckMap.values()].sort((a, b) => b.n - a.n) },
+                        { cls: 'due-nodate', name: this.L('沒有預計完成日', 'No deadline'), items: [...nodateMap.values()] }
                     ].filter(s => s.items.length);
                 },
 
@@ -2198,11 +2332,34 @@
                         .map(x => ({ ...x.t, _at: x.at, _est: !x.t.completedAt }));
                     const counts = {};
                     items.forEach(t => counts[t.assignee] = (counts[t.assignee] || 0) + 1);
+                    // 準時：結案時間在預計完成日當天結束前；沒有完成日的不算進分母
+                    const onTimeOf = t => { const d = this.dueTs(t, 'deadline'); return isFinite(d) ? (t._at < d + D) : null; };
+                    const t0 = new Date(); t0.setHours(0, 0, 0, 0);
+                    const live = this.tasks;
+                    const per = {};
+                    const row = n => per[n] || (per[n] = { name: n, closed: 0, withDl: 0, onTime: 0, created: 0, overdue: 0, stuck: 0, postponed: 0 });
+                    items.forEach(t => { const r = row(t.assignee); r.closed++; const o = onTimeOf(t); if (o !== null) { r.withDl++; if (o) r.onTime++; } });
+                    // 新增：任務 id 就是建立時的時間戳記（舊的預設任務 id 很小，不算）
+                    live.filter(t => Number(t.id) > 1.6e12 && Number(t.id) >= from && Number(t.id) < to).forEach(t => row(t.assignee).created++);
+                    live.filter(t => t.status !== 'Completed').forEach(t => {
+                        const r = row(t.assignee);
+                        if (this.dueTs(t, 'deadline') < t0.getTime()) r.overdue++;
+                        if (t.status === 'Pending' && this.pendingDays(t) >= 7) r.stuck++;
+                        r.postponed += this.postponeCount(t);
+                    });
+                    const rows = Object.values(per).filter(r => r.closed || r.created || r.overdue || r.stuck || r.postponed)
+                        .map(r => ({ ...r, rate: r.withDl ? Math.round(r.onTime / r.withDl * 100) : null }))
+                        .sort((a, b) => this.memberNames.indexOf(a.name) - this.memberNames.indexOf(b.name));
+                    const sum = k => rows.reduce((n, r) => n + r[k], 0);
+                    const withDl = sum('withDl');
                     return {
                         items,
                         est: items.filter(t => t._est).length,
                         range: md(from) + ' – ' + md(to - 1),
-                        byMember: Object.keys(counts).map(name => ({ name, count: counts[name] })).sort((a, b) => b.count - a.count)
+                        byMember: Object.keys(counts).map(name => ({ name, count: counts[name] })).sort((a, b) => b.count - a.count),
+                        rows,
+                        created: sum('created'), overdue: sum('overdue'), stuck: sum('stuck'),
+                        rate: withDl ? Math.round(sum('onTime') / withDl * 100) : null
                     };
                 },
 
@@ -2222,10 +2379,11 @@
                         const tasks = this.allTasks.filter(t => d.ids.includes(t.id));
                         const title = (tasks[0] && (tasks[0].titleEn || tasks[0].title)) || d.title;
                         const cos = tasks.map(t => t.company).filter(Boolean);
+                        if (d.mailWhen) return `- ${title}${cos.length ? ' (' + cos.join(', ') + ')' : ''}: ${d.mailWhen}`;
                         const when = d.days < 0 ? `${-d.days} day(s) overdue` : d.days === 0 ? 'due today' : `due in ${d.days} day(s)`;
                         return `- ${title}${cos.length ? ' (' + cos.join(', ') + ')' : ''}: deadline ${d.dateLabel}, ${when}`;
                     });
-                    const subject = items.length > 1 ? `Reminder: ${items.length} tasks due soon` : `Reminder: ${lines[0].slice(2).split(':')[0]} is due soon`;
+                    const subject = items.length > 1 ? `Reminder: ${items.length} tasks need attention` : `Reminder: ${lines[0].slice(2).split(':')[0]}`;
                     const body = `Hi ${name},\n\nA friendly reminder about the following task${items.length > 1 ? 's' : ''} on the task tracker:\n\n${lines.join('\n')}\n\nPlease update the status in the tracker, or let me know if you need any help.\nhttps://ttcistanbul.github.io/task/\n\nBest regards,\n${me}`;
                     return 'mailto:' + encodeURIComponent(to) + '?subject=' + encodeURIComponent(subject) + '&body=' + encodeURIComponent(body);
                 },
@@ -2413,7 +2571,7 @@
                             company: '',
                             contact: '',
                             phone: '',
-                            status: 'In Progress',
+                            status: 'In Progress', waitingFor: '',
                             stars: 0,
                             checkpoint: '', checkpointDate: '',
                             deadline: '', deadlineDate: '',
@@ -2427,6 +2585,14 @@
 
                 saveTask() {
                     const orig = this._formOrig;
+                    if (this.form.status === 'Pending' && !(this.form.waitingFor || this.form.waitingForEn || '').trim()) {
+                        alert(this.L('狀態是「等待中、卡關中」時，請填「在等誰／等什麼」。', 'Please fill in "Waiting for" when the status is Awaiting.'));
+                        return;
+                    }
+                    if (this.asStaff && orig) {   // 同事不能改主管的補充說明（中英文都不行）
+                        this.form.managerNotes = orig.managerNotes || '';
+                        this.form.managerNotesEn = orig.managerNotesEn || '';
+                    }
                     if (!this.form.id) this.form.id = Date.now();
                     const wasDone = orig && orig.status === 'Completed';
                     if (this.form.status === 'Completed' && !wasDone) this.celebrate(this.form, null);
@@ -2435,13 +2601,14 @@
                     const f = this.clean(this.form);
                     this.isModalOpen = false;
                     if (!orig) {   // 新任務：整筆寫入，附第一筆進度紀錄
+                        if (f.status === 'Pending') f.pendingSince = Date.now();
                         const first = { at: Date.now(), by: this.whoAmI(), status: f.status };
                         const txt = (f.currentStatus || f.currentStatusEn || '').slice(0, 300);
                         if (txt) first.text = txt;
                         f.log = [first];
                         return this.saveOne(f);
                     }
-                    const skip = ['updatedAt', 'updatedBy', 'log', 'sync', 'assigneeEmail'];
+                    const skip = ['updatedAt', 'updatedBy', 'log', 'sync', 'assigneeEmail', 'pendingSince'];
                     const patch = {};
                     Object.keys(f).forEach(k => { if (!skip.includes(k) && JSON.stringify(f[k] ?? null) !== JSON.stringify(orig[k] ?? null)) patch[k] = f[k]; });
                     if (!Object.keys(patch).length) return;
