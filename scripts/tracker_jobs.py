@@ -90,14 +90,14 @@ def pending_days(t):
     return int((dt.datetime.now(dt.timezone.utc).timestamp() * 1000 - since) // 86400000)
 
 
-def classify(tasks, ref):
+def classify(tasks, ref, zh=False):
     """回傳 {assignee: [(section, line), ...]}"""
     out = {}
     for t in tasks:
         if t.get("deleted") or t.get("status") == "Completed":
             continue
         who = t.get("assignee") or "?"
-        title = t.get("titleEn") or t.get("title") or "(untitled)"
+        title = (t.get("title") or t.get("titleEn") or "(未命名)") if zh else (t.get("titleEn") or t.get("title") or "(untitled)")
         if t.get("company"):
             title += f" ({t['company']})"
         d = due_date(t, ref)
@@ -177,6 +177,7 @@ def remind():
     emails = {m.get("name"): (m.get("email") or "").strip().lower() for m in members}
     tasks = [d.to_dict() for d in docs if not d.id.startswith("_")]
     by_person = classify(tasks, ref)
+    by_person_zh = classify(tasks, ref, zh=True)   # 總表用中文標題
 
     sent, errors = [], []
     staff_sections = [s for s in SECTION_EN if s[0] != "nodate"]   # 沒完成日的只給管理者看
@@ -198,7 +199,7 @@ def remind():
     summary_to = os.environ.get("REMIND_CC") or "evatzeng@taitra.org.tw"
     if by_person:
         lines = []
-        for name, items in sorted(by_person.items()):
+        for name, items in sorted(by_person_zh.items()):
             lines.append(f"【{name}】")
             for key, zh in SECTION_ZH.items():
                 l = [x for k, x in items if k == key]
