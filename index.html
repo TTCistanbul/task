@@ -208,8 +208,8 @@
                     </div>
                 </div>
 
-                <!-- Global Actions & Export Buttons -->
-                <div class="flex items-center space-x-2 sm:space-x-3">
+                <!-- Global Actions & Export Buttons（手機上會換行，不會把畫面撐寬） -->
+                <div class="flex flex-wrap items-center gap-2 sm:gap-3 min-w-0">
                     <button @click="openModal(null)" class="bg-sky-600 hover:bg-sky-500 text-white text-xs sm:text-sm px-3.5 py-2 rounded-xl font-medium shadow-xs transition flex items-center gap-1.5">
                         <i class="fa-solid fa-plus"></i>
                         <span>新增任務 <span class="text-[10px] opacity-80">/ Add</span></span>
