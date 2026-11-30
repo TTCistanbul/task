@@ -18,19 +18,13 @@
 
 ## 2. EmailJS（提醒信用）
 
-1. EmailJS → **Email Templates** → 新增一個範本：
-   - To Email 欄位填 `{{to_email}}`
-   - Subject 填 `{{subject}}`
-   - 內容只放 `{{message}}`
-2. EmailJS → **Account → Security**：勾選 **Allow EmailJS API for non-browser applications**（不勾的話 GitHub 寄不出去）
-3. 新增 4 個 secrets：
-   - `EMAILJS_SERVICE_ID`：Email Services 裡的 Service ID
-   - `EMAILJS_TEMPLATE_ID`：剛剛新範本的 Template ID
-   - `EMAILJS_PUBLIC_KEY`：Account → General 的 Public Key
-   - `EMAILJS_PRIVATE_KEY`：Account → General 的 Private Key
-4. （可選）`REMIND_CC`：總表要寄給誰，預設 evatzeng@taitra.org.tw
+沿用打卡系統那組 EmailJS（同一個 Service 和範本，已經有 `{{to_email}}` `{{subject}}` `{{message}}`），只要再做兩件事：
 
-EmailJS 免費版每月 200 封，請假通知也算在內。3 位同事＋總表，每個工作日最多 4 封，一個月約 90 封。
+1. EmailJS → **Account → Security**：勾選 **Allow EmailJS API for non-browser applications**（不勾的話 GitHub 寄不出去）
+2. 新增 secret `EMAILJS_PRIVATE_KEY`：EmailJS → Account → General 的 **Private Key**
+3. （可選）`REMIND_CC`：總表要寄給誰，預設 evatzeng@taitra.org.tw
+
+EmailJS 免費版每月 200 封，打卡系統的請假通知、網頁的結案通知都算在內。提醒信每個工作日最多 4 封（3 位同事＋總表），一個月約 90 封；結案通知每結案一項 1 封。如果一個月快用完，EmailJS 會寄信警告。
 
 ## 3. 備份密碼
 

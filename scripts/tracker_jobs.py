@@ -7,8 +7,7 @@
 
 需要的 GitHub Secrets（Settings → Secrets and variables → Actions）：
   FIREBASE_SERVICE_ACCOUNT  Firebase 服務帳戶金鑰（整個 JSON 內容）
-  EMAILJS_SERVICE_ID / EMAILJS_TEMPLATE_ID / EMAILJS_PUBLIC_KEY / EMAILJS_PRIVATE_KEY
-                            （remind 用；範本要有 {{to_email}} {{subject}} {{message}} 三個變數）
+  EMAILJS_PRIVATE_KEY       （remind 用；Service／範本／Public Key 沿用打卡系統那組）
   BACKUP_PASSWORD           （backup 用；加密備份的密碼）
   REMIND_CC                 （可選）總表寄給誰，預設 evatzeng@taitra.org.tw
 
@@ -137,11 +136,20 @@ def body_for(items, sections):
     return "\n\n".join(parts)
 
 
+# 跟打卡系統、任務追蹤表網頁共用同一組 EmailJS（範本變數：to_email / subject / message）
+EMAILJS_DEFAULTS = {"EMAILJS_SERVICE_ID": "service_qep2tda", "EMAILJS_TEMPLATE_ID": "template_2gfzp8m",
+                    "EMAILJS_PUBLIC_KEY": "seKhelg0Z67Qbph9e"}
+
+
+def ejs(k):
+    return os.environ.get(k) or EMAILJS_DEFAULTS.get(k, "")
+
+
 def send(to, subject, message):
     payload = {
-        "service_id": os.environ["EMAILJS_SERVICE_ID"],
-        "template_id": os.environ["EMAILJS_TEMPLATE_ID"],
-        "user_id": os.environ["EMAILJS_PUBLIC_KEY"],
+        "service_id": ejs("EMAILJS_SERVICE_ID"),
+        "template_id": ejs("EMAILJS_TEMPLATE_ID"),
+        "user_id": ejs("EMAILJS_PUBLIC_KEY"),
         "accessToken": os.environ["EMAILJS_PRIVATE_KEY"],
         "template_params": {"to_email": to, "subject": subject, "message": message},
     }
@@ -151,8 +159,7 @@ def send(to, subject, message):
 
 
 def remind():
-    missing = [k for k in ("EMAILJS_SERVICE_ID", "EMAILJS_TEMPLATE_ID", "EMAILJS_PUBLIC_KEY", "EMAILJS_PRIVATE_KEY")
-               if not os.environ.get(k)]
+    missing = [k for k in ("EMAILJS_PRIVATE_KEY",) if not os.environ.get(k)]
     if missing:
         sys.exit(f"::error::缺少 secrets：{', '.join(missing)}，請照 README-automation.md 設定")
     ref = today()

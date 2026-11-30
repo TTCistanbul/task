@@ -1395,6 +1395,7 @@
     </div>
 
     <!-- Alpine App Logic -->
+    <script src="https://cdn.jsdelivr.net/npm/@emailjs/browser@3/dist/email.min.js"></script>
     <script>
         function taskApp() {
             return {
@@ -1950,6 +1951,28 @@
                     return { _log: [e] };
                 },
 
+                // ===== 結案通知：同事把任務打勾結案時，寄信給 Eva（跟打卡系統共用同一組 EmailJS 設定與範本） =====
+                EMAILJS: { pub: 'seKhelg0Z67Qbph9e', service: 'service_qep2tda', template: 'template_2gfzp8m' },
+                DONE_NOTIFY_TO: 'evatzeng@taitra.org.tw',
+                notifyDone(list) {
+                    list = (list || []).filter(Boolean);
+                    if (!list.length || !window.emailjs) return;
+                    if ((this.userEmail || '').toLowerCase() === this.DONE_NOTIFY_TO) return;   // 自己結案的不用通知自己
+                    try { if (!this._ejsInit) { emailjs.init(this.EMAILJS.pub); this._ejsInit = true; } } catch (e) { return; }
+                    const who = this.whoAmI(), now = Date.now();
+                    const first = list[0], title = first.title || first.titleEn || '(未命名)';
+                    const lines = list.map(t => {
+                        const d = this.dueTs(t, 'deadline');
+                        const due = isFinite(d) ? ('預計完成日 ' + this.dateText(t, 'deadline') + (now < d + 864e5 ? '（準時）' : '（逾期 ' + Math.floor((now - d) / 864e5) + ' 天）')) : '沒有預計完成日';
+                        const n = this.postponeCount(t);
+                        return '・' + (t.title || t.titleEn || '') + (t.company ? '｜' + t.company : '') + '\n  ' + due + (n ? '，曾延期 ' + n + ' 次' : '');
+                    });
+                    const subject = '[任務結案] ' + (first.assignee || who) + '：' + title + (list.length > 1 ? '（' + list.length + ' 項）' : (first.company ? '｜' + first.company : ''));
+                    const message = who + ' 在 ' + this.fmtTime(now) + ' 把以下任務打勾結案：\n\n' + lines.join('\n') + '\n\nhttps://ttcistanbul.github.io/task/';
+                    emailjs.send(this.EMAILJS.service, this.EMAILJS.template, { to_email: this.DONE_NOTIFY_TO, subject, message })
+                        .catch(err => console.error('[emailjs] 結案通知失敗', err));
+                },
+
                 // ===== 延期紀錄：預計完成日一改就記一筆（原定 → 改為、誰改的、是不是往後延） =====
                 deadlineChange(t, merged) {
                     const before = { deadline: (t.deadline || '').trim(), deadlineDate: t.deadlineDate || '' };
@@ -2146,6 +2169,7 @@
                     } else if (this.expandedGroups.includes(g.key)) {
                         this.expandedGroups.push((all[0].assignee) + '|g:' + gid);
                     }
+                    if (g.status === 'Completed') this.notifyDone(all.filter(t => t.status !== 'Completed').map(t => ({ ...t, ...patch })));
                     await Promise.all(all.map(t => {
                         const p = { ...patch };
                         let extra = {};
@@ -2563,7 +2587,7 @@
 
                 toggleStatus(task, ev) {
                     const next = task.status === 'Completed' ? 'In Progress' : 'Completed';
-                    if (next === 'Completed') this.celebrate(task, ev && ev.currentTarget);
+                    if (next === 'Completed') { this.celebrate(task, ev && ev.currentTarget); this.notifyDone([task]); }
                     this.patchTask(task, { status: next, ...this.doneStamp(next, task) }, this.logEntry(next, ''));
                 },
 
@@ -2612,7 +2636,7 @@
                     }
                     if (!this.form.id) this.form.id = Date.now();
                     const wasDone = orig && orig.status === 'Completed';
-                    if (this.form.status === 'Completed' && !wasDone) this.celebrate(this.form, null);
+                    if (this.form.status === 'Completed' && !wasDone) { this.celebrate(this.form, null); this.notifyDone([this.clean(this.form)]); }
                     Object.assign(this.form, this.doneStamp(this.form.status, orig || this.form));
                     if (!this.isManager) this.form.assignee = this.myName || this.form.assignee;
                     const f = this.clean(this.form);
