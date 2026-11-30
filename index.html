@@ -73,6 +73,9 @@
         html body .due-item .d{ font-size:12px; }
         html body .due-over .due-sec{ color:#9a4a22; } html body .due-over .dot{ background:#c8693c; } html body .due-over .due-list{ background:#f9ece4; border-color:#ecd2c2; } html body .due-over .d{ color:#9a4a22; }
         html body .due-today .due-sec{ color:#7a5410; } html body .due-today .dot{ background:#c08a2e; } html body .due-today .due-list{ background:#f8efdc; border-color:#ecd9b3; } html body .due-today .d{ color:#7a5410; }
+        html body .due-block{ background:#fffdfa; border:1px solid #eadfd2; border-radius:16px; overflow:hidden; box-shadow:0 4px 14px rgba(31,75,79,.08); color:#2f3b3b; }
+        html body .due-grid{ display:grid; grid-template-columns:repeat(auto-fit, minmax(260px, 1fr)); gap:4px 0; padding-bottom:4px; }
+        html body .due-stars{ letter-spacing:1px; font-size:13px; line-height:1; } html body .due-stars .on{ color:#e0a020; } html body .due-stars .off{ color:#d8d2c8; }
         html body .due-stuck .due-sec{ color:#8a3b5a; } html body .due-stuck .dot{ background:#a8507a; } html body .due-stuck .due-list{ background:#f6e9ef; border-color:#e6c9d6; } html body .due-stuck .d{ color:#8a3b5a; }
         html body .due-nodate .due-sec{ color:#4b5563; } html body .due-nodate .dot{ background:#6b7280; } html body .due-nodate .due-list{ background:#f1f2f4; border-color:#d9dce1; } html body .due-nodate .d{ color:#4b5563; }
         html body .due-soon .due-sec{ color:#24605f; } html body .due-soon .dot{ background:#24605f; } html body .due-soon .due-list{ background:#eaf5f3; border-color:#c3dedb; } html body .due-soon .d{ color:#24605f; }
@@ -228,7 +231,7 @@
                         <i class="fa-solid fa-print"></i>
                         <span class="hidden sm:inline">列印 / Print</span>
                     </button>
-                    <button x-show="dueSections.length" @click="dueModal = true" class="bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs sm:text-sm px-3 py-2 rounded-xl font-medium transition flex items-center gap-1.5" :title="L('快到期的任務', 'Tasks due soon')">
+                    <button x-show="dueSections.length" @click="page = 'tasks'; dueCollapsed = false; $nextTick(() => document.getElementById('dueBlock')?.scrollIntoView({ behavior: 'smooth', block: 'start' }))" class="bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs sm:text-sm px-3 py-2 rounded-xl font-medium transition flex items-center gap-1.5" :title="L('快到期的任務', 'Tasks due soon')">
                         <i class="fa-regular fa-bell"></i><span x-text="dueSections.reduce((n, s) => n + s.items.length, 0)"></span>
                     </button>
                     <div x-show="isManager && !previewAs" class="relative" @click.outside="previewOpen = false">
@@ -385,6 +388,53 @@
             </div>
 
             <div x-show="page === 'tasks'">
+
+            <!-- ===== 需要注意的任務：固定在頁面最上方（取代原本的跳窗） ===== -->
+            <section id="dueBlock" x-show="dueSections.length" class="due-block no-print mb-6">
+                <div class="due-head">
+                    <i class="fa-regular fa-bell text-lg" style="color:#f3c9ad"></i>
+                    <div class="flex-1 min-w-0">
+                        <div class="text-base font-bold" x-text="L('需要注意的任務', 'Tasks that need attention') + '（' + dueSections.reduce((n, s) => n + s.items.length, 0) + '）'"></div>
+                        <div class="sub" x-text="L('依預計完成日與等待天數 · 今天 ', 'By deadline and waiting time · Today ') + todayLabel() + L(' · 同一區內星星多的排前面', ' · More stars first')"></div>
+                    </div>
+                    <button type="button" @click="dueCollapsed = !dueCollapsed; try { localStorage.setItem('task_due_collapsed', dueCollapsed ? '1' : '') } catch (e) {}"
+                            class="text-xs font-semibold px-3 py-1.5 rounded-lg" style="background:rgba(255,255,255,.15);color:#fff"
+                            x-text="dueCollapsed ? L('展開', 'Show') : L('收合', 'Hide')"></button>
+                </div>
+                <div x-show="!dueCollapsed">
+                    <div x-show="canRemind && dueRemindList.length" class="px-4 pt-3 flex flex-wrap items-center gap-2">
+                        <span class="text-xs font-bold" style="color:#1f4b4f"><i class="fa-regular fa-envelope"></i> 一次寄信提醒：</span>
+                        <template x-for="r in dueRemindList" :key="r.name">
+                            <a :href="mailtoFor(r.name, r.items)" class="text-xs font-bold px-2.5 py-1 rounded-lg" :style="badgeStyle(r.name)" x-text="r.name + '（' + r.items.length + ' 項）'"></a>
+                        </template>
+                    </div>
+                    <div class="due-grid">
+                        <template x-for="sec in dueSections" :key="sec.cls">
+                            <div :class="sec.cls">
+                                <div class="due-sec"><span class="dot"></span><span x-text="sec.name + ' · ' + sec.items.length"></span></div>
+                                <div class="due-list">
+                                    <template x-for="d in sec.items" :key="d.key">
+                                        <div class="due-row flex items-stretch">
+                                            <button type="button" class="due-item" @click="goToDue(d)">
+                                                <div class="flex flex-wrap items-center gap-1.5 text-xs">
+                                                    <span class="px-2 py-0.5 rounded-md font-bold" :style="badgeStyle(d.assignee)" x-text="d.assignee"></span>
+                                                    <span class="due-stars" :title="L('重要性 ', 'Importance ') + (d.stars || 0) + '/5'"><span class="on" x-text="'★'.repeat(d.stars || 0)"></span><span class="off" x-text="'☆'.repeat(5 - (d.stars || 0))"></span></span>
+                                                </div>
+                                                <div class="t" x-text="d.title + (d.count > 1 ? L('（' + d.count + ' 家）', ' (' + d.count + ')') : '')"></div>
+                                                <div class="d" x-text="d.line || (L('預計完成日 ', 'Deadline ') + d.dateLabel + ' · ' + d.when)"></div>
+                                            </button>
+                                            <a x-show="canRemind" :href="emailOf(d.assignee) ? mailtoFor(d.assignee, [d]) : null" @click="if (!emailOf(d.assignee)) { $event.preventDefault(); alert(d.assignee + ' 還沒在「人物」填 email，沒辦法寄信提醒'); }"
+                                               class="due-mail" :title="emailOf(d.assignee) ? '寄信提醒 ' + d.assignee : d.assignee + ' 沒有 email'" :aria-label="'寄信提醒 ' + d.assignee"
+                                               :style="emailOf(d.assignee) ? '' : 'opacity:.35'"><i class="fa-regular fa-envelope"></i></a>
+                                        </div>
+                                    </template>
+                                </div>
+                            </div>
+                        </template>
+                    </div>
+                    <p class="text-xs px-4 pb-3 pt-2" style="color:#6b7a78" x-text="L('點任一項會捲到那張任務卡', 'Tap a task to jump to it')"></p>
+                </div>
+            </section>
 
             <!-- Summary Dashboard Cards -->
             <div class="eqgrid gap-5 mb-6 no-print" :style="`--cols:${Math.min(memberNames.length + 1, 4)}`">
@@ -764,6 +814,7 @@
                                                 </div>
                                             </div>
                                             <div x-show="sub.status === 'Completed'" class="flex items-center gap-1 text-xs font-medium" style="color:#24605f"><i class="fa-regular fa-circle-check"></i><span x-text="doneLabel(sub)"></span></div>
+                                    <div x-show="createdLabel(sub)" class="flex items-center gap-1 text-[11px] text-slate-400"><i class="fa-regular fa-calendar-plus"></i><span x-text="createdLabel(sub)"></span></div>
                                         </div>
                                         <div class="flex items-center gap-0.5 no-print">
                                             <button @click="toggleExpand(sub.id)" class="p-1.5 text-slate-500 hover:text-sky-600 hover:bg-sky-50 rounded-lg transition" title="展開細節 / Details">
@@ -861,6 +912,7 @@
                                         </div>
                                     </div>
                                     <div x-show="task.status === 'Completed'" class="flex items-center gap-1 text-xs font-medium" style="color:#24605f"><i class="fa-regular fa-circle-check"></i><span x-text="doneLabel(task)"></span></div>
+                                    <div x-show="createdLabel(task)" class="flex items-center gap-1 text-[11px] text-slate-400"><i class="fa-regular fa-calendar-plus"></i><span x-text="createdLabel(task)"></span></div>
                                 </div>
                             </div>
 
@@ -1334,52 +1386,6 @@
             </div>
         </div>
 
-        <!-- ===== 到期提醒：一打開頁面就跳（依預計完成日，3 天內） ===== -->
-        <div x-show="dueModal" x-cloak class="due-mask no-print" role="dialog" aria-modal="true" aria-labelledby="dueTitle" @keydown.escape.window="dueModal = false">
-            <div class="due-box">
-                <div class="due-head">
-                    <i class="fa-regular fa-bell text-lg" style="color:#f3c9ad"></i>
-                    <div class="flex-1">
-                        <div id="dueTitle" class="text-base font-bold" x-text="L('需要注意的任務', 'Tasks that need attention')"></div>
-                        <div class="sub" x-text="L('依預計完成日 · 今天 ', 'By target deadline · Today ') + todayLabel()"></div>
-                    </div>
-                </div>
-                <div x-show="canRemind && dueRemindList.length" class="px-4 pt-3 flex flex-wrap items-center gap-2">
-                    <span class="text-xs font-bold" style="color:#1f4b4f"><i class="fa-regular fa-envelope"></i> 一次寄信提醒：</span>
-                    <template x-for="r in dueRemindList" :key="r.name">
-                        <a :href="mailtoFor(r.name, r.items)" class="text-xs font-bold px-2.5 py-1 rounded-lg" :style="badgeStyle(r.name)" x-text="r.name + '（' + r.items.length + ' 項）'"></a>
-                    </template>
-                </div>
-                <template x-for="sec in dueSections" :key="sec.cls">
-                    <div :class="sec.cls">
-                        <div class="due-sec"><span class="dot"></span><span x-text="sec.name + ' · ' + sec.items.length"></span></div>
-                        <div class="due-list">
-                            <template x-for="d in sec.items" :key="d.key">
-                                <div class="due-row flex items-stretch">
-                                <button type="button" class="due-item" @click="goToDue(d)">
-                                    <div class="flex flex-wrap items-center gap-1.5 text-xs">
-                                        <span class="px-2 py-0.5 rounded-md font-bold" :style="badgeStyle(d.assignee)" x-text="d.assignee"></span>
-                                        <span x-show="d.stars" style="color:#e0a020" x-text="'★'.repeat(d.stars)"></span>
-                                    </div>
-                                    <div class="t" x-text="d.title + (d.count > 1 ? L('（' + d.count + ' 家）', ' (' + d.count + ')') : '')"></div>
-                                    <div class="d" x-text="d.line || (L('預計完成日 ', 'Deadline ') + d.dateLabel + ' · ' + d.when)"></div>
-                                </button>
-                                <a x-show="canRemind" :href="emailOf(d.assignee) ? mailtoFor(d.assignee, [d]) : null" @click="if (!emailOf(d.assignee)) { $event.preventDefault(); alert(d.assignee + ' 還沒在「人物」填 email，沒辦法寄信提醒'); }"
-                                   class="due-mail" :title="emailOf(d.assignee) ? '寄信提醒 ' + d.assignee : d.assignee + ' 沒有 email'" :aria-label="'寄信提醒 ' + d.assignee"
-                                   :style="emailOf(d.assignee) ? '' : 'opacity:.35'"><i class="fa-regular fa-envelope"></i></a>
-                                </div>
-                            </template>
-                        </div>
-                    </div>
-                </template>
-                <div class="due-btns">
-                    <button type="button" class="due-snooze" @click="snoozeDue()" x-text="L('今天不再提醒', 'Not again today')"></button>
-                    <button type="button" class="due-ok" @click="dueModal = false" x-text="L('知道了', 'Got it')"></button>
-                </div>
-                <p class="text-center text-xs pb-4 px-4" style="color:#6b7a78" x-text="L('點任一項會關閉視窗，並捲到那張任務卡', 'Tap a task to jump to it')"></p>
-            </div>
-        </div>
-
         <!-- Footer -->
         <footer class="bg-white border-t border-slate-200 py-4 mt-auto no-print">
             <div class="max-w-7xl mx-auto px-4 text-center text-xs text-slate-500">
@@ -1397,6 +1403,7 @@
                 selectedStatus: 'All',
                 sortMode: (localStorage.getItem('task_sort_mode') || 'deadline'),
                 dueModal: false,
+                dueCollapsed: (function () { try { return !!localStorage.getItem('task_due_collapsed'); } catch (e) { return false; } })(),
                 dueChecked: false,
                 previewAs: '',
                 cheer: { show: false, text: '' },
@@ -1547,7 +1554,7 @@
                     this.applyView();
                     window.scrollTo(0, 0);
                     // 模擬他打開頁面時看到的到期提醒（不受「今天不再提醒」影響）
-                    this.dueModal = !!(this.previewAs && this.dueSections.length);
+                    this.dueCollapsed = false;
                 },
                 // 顯示用：你看中文，同事看英文（沒有英文時退回中文）
                 tx(t, f) {
@@ -1806,7 +1813,7 @@
                             this.dueChecked = true;
                             let snoozed = '';
                             try { snoozed = localStorage.getItem('task_due_snooze') || ''; } catch (e) {}
-                            if (snoozed !== this.today() && this.dueSections.length) this.dueModal = true;
+                            // 原本的跳窗已改成頁面最上方的固定區塊，不再自動跳出
                         }
                     };
                     const onMembers = data => { const l = data && data.members; if (Array.isArray(l) && l.length) this.members = l; };
@@ -1893,6 +1900,8 @@
                     try {
                         await this._col.doc(String(t.id)).set({
                             ...this.clean(t),
+                            createdAt: t.createdAt || Date.now(),
+                            createdBy: t.createdBy || this.whoAmI(),
                             assigneeEmail: this.isManager ? this.emailOf(t.assignee) : (this.userEmail || '').toLowerCase(),
                             updatedBy: this.userEmail,
                             updatedAt: firebase.firestore.FieldValue.serverTimestamp()
@@ -1954,6 +1963,14 @@
                         from: before.deadline, to: after.deadline,
                         later: isFinite(ots) && (!isFinite(nts) || nts > ots)   // 往後延（或把日期拿掉）才算延期
                     };
+                },
+                // 新增時間：新任務有 createdAt；舊任務的 id 就是建立時的時間戳記
+                createdLabel(t) {
+                    if (!t) return '';
+                    const at = t.createdAt || (Number(t.id) > 1.6e12 ? Number(t.id) : 0);
+                    if (!at) return '';
+                    const by = t.createdBy || ((t.log || [])[0] || {}).by || '';
+                    return this.L('新增於 ', 'Added ') + this.fmtTime(at) + (by ? ' · ' + by : '');
                 },
                 postponeCount(t) { return (t && t.log || []).filter(e => e.kind === 'deadline' && e.later).length; },
                 groupPostpones(grp) { return Math.max(0, ...(grp.tasks || []).map(t => this.postponeCount(t))); },
@@ -2255,7 +2272,7 @@
                         g.dateLabel = String(d.getMonth() + 1).padStart(2, '0') + '/' + String(d.getDate()).padStart(2, '0');
                         g.when = g.days < 0 ? this.L(`已過 ${-g.days} 天`, `${-g.days} day(s) overdue`) : g.days === 0 ? this.L('今天', 'today') : this.L(`還有 ${g.days} 天`, `in ${g.days} day(s)`);
                         return g;
-                    }).sort((a, b) => a.days - b.days || (b.stars - a.stars));
+                    }).sort((a, b) => (b.stars - a.stars) || (a.days - b.days));
                     // 卡住超過 7 天的「等待中」：不管有沒有填完成日都列出來
                     const stuckMap = new Map();
                     this.tasks.filter(t => t.status === 'Pending' && this.pendingDays(t) >= 7).forEach(t => {
@@ -2264,7 +2281,7 @@
                         if (!g) stuckMap.set(k, { key: k, assignee: t.assignee, title: this.tx(t, 'title'), count: 1, stars: t.stars || 0, ids: [t.id], n,
                             line: this.L(`已等待 ${n} 天`, `Waiting ${n} days`) + (w ? this.L('：', ': ') + w : this.L('（沒寫在等誰）', ' (no reason given)')),
                             mailWhen: `waiting ${n} days${w ? ' for ' + w : ''}` });
-                        else { g.count++; g.ids.push(t.id); }
+                        else { g.count++; g.ids.push(t.id); g.stars = Math.max(g.stars, t.stars || 0); }
                     });
                     // 沒有預計完成日的進行中任務：到期提醒永遠抓不到，所以另外列
                     const nodateMap = new Map();
@@ -2272,14 +2289,14 @@
                         const k = this.groupKey(t), g = nodateMap.get(k);
                         if (!g) nodateMap.set(k, { key: k, assignee: t.assignee, title: this.tx(t, 'title'), count: 1, stars: t.stars || 0, ids: [t.id],
                             line: this.L('還沒設定預計完成日', 'No deadline set'), mailWhen: 'no deadline set yet' });
-                        else { g.count++; g.ids.push(t.id); }
+                        else { g.count++; g.ids.push(t.id); g.stars = Math.max(g.stars, t.stars || 0); }
                     });
                     return [
                         { cls: 'due-over', name: this.L('已過期', 'Overdue'), items: list.filter(g => g.days < 0) },
                         { cls: 'due-today', name: this.L('今天到期', 'Due today'), items: list.filter(g => g.days === 0) },
                         { cls: 'due-soon', name: this.L('3 天內', 'Within 3 days'), items: list.filter(g => g.days > 0) },
-                        { cls: 'due-stuck', name: this.L('卡住超過 7 天', 'Stuck 7+ days'), items: [...stuckMap.values()].sort((a, b) => b.n - a.n) },
-                        { cls: 'due-nodate', name: this.L('沒有預計完成日', 'No deadline'), items: [...nodateMap.values()] }
+                        { cls: 'due-stuck', name: this.L('卡住超過 7 天', 'Stuck 7+ days'), items: [...stuckMap.values()].sort((a, b) => (b.stars - a.stars) || (b.n - a.n)) },
+                        { cls: 'due-nodate', name: this.L('沒有預計完成日', 'No deadline'), items: [...nodateMap.values()].sort((a, b) => b.stars - a.stars) }
                     ].filter(s => s.items.length);
                 },
 
