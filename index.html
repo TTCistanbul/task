@@ -831,7 +831,7 @@
                                             <button @click="openModal(sub)" class="p-1.5 text-slate-500 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition" title="編輯 / Edit">
                                                 <i class="fa-solid fa-pen-to-square text-xs"></i>
                                             </button>
-                                            <button @click="deleteTask(sub.id)" class="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition" title="刪除 / Delete">
+                                            <button x-show="!asStaff" @click="deleteTask(sub.id)" class="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition" title="刪除 / Delete">
                                                 <i class="fa-solid fa-trash-can text-xs"></i>
                                             </button>
                                         </div>
@@ -953,7 +953,7 @@
                                     <button @click="openModal(task)" class="p-2 text-slate-500 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition" title="編輯任務 / Edit Task">
                                         <i class="fa-solid fa-pen-to-square"></i>
                                     </button>
-                                    <button @click="deleteTask(task.id)" class="p-2 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition" title="刪除 / Delete">
+                                    <button x-show="!asStaff" @click="deleteTask(task.id)" class="p-2 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition" title="刪除 / Delete">
                                         <i class="fa-solid fa-trash-can"></i>
                                     </button>
                                 </div>
@@ -1403,7 +1403,6 @@
     </div>
 
     <!-- Alpine App Logic -->
-    <script src="https://cdn.jsdelivr.net/npm/@emailjs/browser@3/dist/email.min.js"></script>
     <script>
         function taskApp() {
             return {
@@ -1873,16 +1872,16 @@
                         "        && request.auth.token.email in ['evatzeng@taitra.org.tw', 'tasha@taitra.org.tw'];\n" +
                         "      // 員工：可以讀人物名單（才知道自己是誰、顏色）\n" +
                         "      allow read: if isEmployee() && taskId == '_members';\n" +
-                        "      // 員工：只能讀寫指派給自己 email 的任務（刪除是丟進垃圾桶，不能真的刪）\n" +
+                        "      // 員工：只能讀寫指派給自己 email 的任務；不能刪除（連丟進垃圾桶都不行）\n" +
                         "      allow read: if isEmployee()\n" +
                         "        && resource.data.assigneeEmail == request.auth.token.email;\n" +
                         "      allow create: if isEmployee()\n" +
                         "        && request.resource.data.assigneeEmail == request.auth.token.email;\n" +
-                        "      // 不能改主管的補充說明；進度紀錄只能增加、不能刪（延期紀錄靠它）\n" +
+                        "      // 不能改主管的補充說明、不能刪除任務；進度紀錄只能增加、不能刪（延期紀錄靠它）\n" +
                         "      allow update: if isEmployee()\n" +
                         "        && resource.data.assigneeEmail == request.auth.token.email\n" +
                         "        && request.resource.data.assigneeEmail == request.auth.token.email\n" +
-                        "        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['managerNotes', 'managerNotesEn'])\n" +
+                        "        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['managerNotes', 'managerNotesEn', 'deleted', 'deletedAt', 'deletedBy'])\n" +
                         "        && request.resource.data.get('log', []).size() >= resource.data.get('log', []).size();\n" +
                         "    }\n";
                 },
@@ -1962,44 +1961,6 @@
                     if (status) e.status = status;
                     if (text) e.text = String(text).slice(0, 300);
                     return { _log: [e] };
-                },
-
-                // ===== 結案通知：同事把任務打勾結案時，寄信給 Eva（跟打卡系統共用同一組 EmailJS 設定與範本） =====
-                EMAILJS: { pub: 'seKhelg0Z67Qbph9e', service: 'service_qep2tda', template: 'template_2gfzp8m' },
-                DONE_NOTIFY_TO: 'evatzeng@taitra.org.tw',
-                notifyDone(list) {
-                    list = (list || []).filter(Boolean);
-                    if (!list.length || !window.emailjs) return;
-                    if ((this.userEmail || '').toLowerCase() === this.DONE_NOTIFY_TO) return;   // 自己結案的不用通知自己
-                    try { if (!this._ejsInit) { emailjs.init(this.EMAILJS.pub); this._ejsInit = true; } } catch (e) { return; }
-                    const who = this.whoAmI(), now = Date.now();
-                    const first = list[0], title = first.title || first.titleEn || '(未命名)';
-                    const lines = list.map(t => {
-                        const d = this.dueTs(t, 'deadline');
-                        const due = isFinite(d) ? ('預計完成日 ' + this.dateText(t, 'deadline') + (now < d + 864e5 ? '（準時）' : '（逾期 ' + Math.floor((now - d) / 864e5) + ' 天）')) : '沒有預計完成日';
-                        const n = this.postponeCount(t);
-                        return '・' + (t.title || t.titleEn || '') + (t.company ? '｜' + t.company : '') + '\n  ' + due + (n ? '，曾延期 ' + n + ' 次' : '');
-                    });
-                    const subject = '[任務結案] ' + (first.assignee || who) + '：' + title + (list.length > 1 ? '（' + list.length + ' 項）' : (first.company ? '｜' + first.company : ''));
-                    const message = who + ' 在 ' + this.fmtTime(now) + ' 把以下任務打勾結案：\n\n' + lines.join('\n') + '\n\nhttps://ttcistanbul.github.io/task/';
-                    emailjs.send(this.EMAILJS.service, this.EMAILJS.template, { to_email: this.DONE_NOTIFY_TO, subject, message })
-                        .catch(err => console.error('[emailjs] 結案通知失敗', err));
-                },
-
-                // 同事刪除任務時寄信給 Eva（任務在垃圾桶，可以還原）
-                notifyDeleted(t) {
-                    if (!t || !window.emailjs) return;
-                    if ((this.userEmail || '').toLowerCase() === this.DONE_NOTIFY_TO) return;   // 自己刪的不用通知自己
-                    try { if (!this._ejsInit) { emailjs.init(this.EMAILJS.pub); this._ejsInit = true; } } catch (e) { return; }
-                    const who = this.whoAmI(), title = t.title || t.titleEn || '(未命名)';
-                    const subject = '[任務刪除] ' + who + ' 刪除了：' + title + (t.company ? '｜' + t.company : '');
-                    const message = who + ' 在 ' + this.fmtTime(Date.now()) + ' 刪除了一項任務：\n\n'
-                        + '・' + title + (t.company ? '｜' + t.company : '') + '\n'
-                        + '  負責人：' + (t.assignee || '') + '　狀態：' + this.getStatusLabel(t.status) + '\n'
-                        + '  預計完成日：' + (this.dateText(t, 'deadline') || '未設定') + '\n\n'
-                        + '任務在垃圾桶裡，需要的話可以到任務追蹤表的「垃圾桶」還原。\nhttps://ttcistanbul.github.io/task/';
-                    emailjs.send(this.EMAILJS.service, this.EMAILJS.template, { to_email: this.DONE_NOTIFY_TO, subject, message })
-                        .catch(err => console.error('[emailjs] 刪除通知失敗', err));
                 },
 
                 // ===== 延期紀錄：預計完成日一改就記一筆（原定 → 改為、誰改的、是不是往後延） =====
@@ -2198,7 +2159,6 @@
                     } else if (this.expandedGroups.includes(g.key)) {
                         this.expandedGroups.push((all[0].assignee) + '|g:' + gid);
                     }
-                    if (g.status === 'Completed') this.notifyDone(all.filter(t => t.status !== 'Completed').map(t => ({ ...t, ...patch })));
                     await Promise.all(all.map(t => {
                         const p = { ...patch };
                         let extra = {};
@@ -2616,7 +2576,7 @@
 
                 toggleStatus(task, ev) {
                     const next = task.status === 'Completed' ? 'In Progress' : 'Completed';
-                    if (next === 'Completed') { this.celebrate(task, ev && ev.currentTarget); this.notifyDone([task]); }
+                    if (next === 'Completed') this.celebrate(task, ev && ev.currentTarget);
                     this.patchTask(task, { status: next, ...this.doneStamp(next, task) }, this.logEntry(next, ''));
                 },
 
@@ -2665,7 +2625,7 @@
                     }
                     if (!this.form.id) this.form.id = Date.now();
                     const wasDone = orig && orig.status === 'Completed';
-                    if (this.form.status === 'Completed' && !wasDone) { this.celebrate(this.form, null); this.notifyDone([this.clean(this.form)]); }
+                    if (this.form.status === 'Completed' && !wasDone) this.celebrate(this.form, null);
                     Object.assign(this.form, this.doneStamp(this.form.status, orig || this.form));
                     if (!this.isManager) this.form.assignee = this.myName || this.form.assignee;
                     const f = this.clean(this.form);
@@ -2689,10 +2649,10 @@
                 },
 
                 deleteTask(id) {
+                    if (this.asStaff) return;   // 同事不能刪除任務，只有 Eva、Tasha 可以
                     const t = this.allTasks.find(x => x.id === id);
                     if (!t || !confirm(this.L('確定要刪除這項任務嗎？（管理者可以從垃圾桶還原）', 'Delete this task? (Your manager can restore it)'))) return;
                     this.patchTask(t, { deleted: true, deletedAt: Date.now(), deletedBy: this.whoAmI() });
-                    this.notifyDeleted(t);
                 },
 
                 exportCSV() {

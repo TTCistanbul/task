@@ -12,7 +12,7 @@
   REMIND_CC                 （可選）總表寄給誰，預設 evatzeng@taitra.org.tw
 
 提醒的規則跟網頁上的「需要注意的任務」視窗一樣：
-  已過期、今天到期、3 天內到期、等待中超過 7 天、沒有預計完成日（只寄總表，不寄同事）
+  已過期、今天到期、3 天內到期（同一封信）
 """
 import datetime as dt
 import json
@@ -110,21 +110,14 @@ def classify(tasks, ref, zh=False):
                 item = ("today", f"{title}: due today")
             elif days <= 3:
                 item = ("soon", f"{title}: deadline {d:%d %b}, in {days} day(s)")
-        if t.get("status") == "Pending":
-            n = pending_days(t)
-            if n >= 7:
-                w = t.get("waitingForEn") or t.get("waitingFor") or "not specified"
-                out.setdefault(who, []).append(("stuck", f"{title}: waiting {n} days (for: {w})"))
         if item:
             out.setdefault(who, []).append(item)
-        if d is None:
-            out.setdefault(who, []).append(("nodate", f"{title}: no deadline set"))
     return out
 
 
-SECTION_EN = [("overdue", "Overdue"), ("today", "Due today"), ("soon", "Due within 3 days"),
-              ("stuck", "Waiting 7+ days"), ("nodate", "No deadline set")]
-SECTION_ZH = {"overdue": "已過期", "today": "今天到期", "soon": "3 天內到期", "stuck": "等待中超過 7 天", "nodate": "沒有預計完成日"}
+# 提醒信只寄「快到期」和「逾期」，放在同一封信（等待中、沒有完成日只顯示在網頁上）
+SECTION_EN = [("overdue", "Overdue"), ("today", "Due today"), ("soon", "Due within 3 days")]
+SECTION_ZH = {"overdue": "已過期", "today": "今天到期", "soon": "3 天內到期"}
 
 
 def body_for(items, sections):
@@ -180,14 +173,13 @@ def remind():
     by_person_zh = classify(tasks, ref, zh=True)   # 總表用中文標題
 
     sent, errors = [], []
-    staff_sections = [s for s in SECTION_EN if s[0] != "nodate"]   # 沒完成日的只給管理者看
     for name, items in by_person.items():
         to = emails.get(name, "")
-        msg_items = [i for i in items if i[0] != "nodate"]
+        msg_items = items
         if not to or to in ADMINS or not msg_items:
             continue
         body = (f"Hi {name},\n\nGood morning! These tasks on the tracker need your attention today:\n\n"
-                f"{body_for(msg_items, staff_sections)}\n\n"
+                f"{body_for(msg_items, SECTION_EN)}\n\n"
                 f"Please update the status (or the deadline, with a reason) in the tracker:\n{SITE}\n\nThank you!")
         try:
             send(to, f"[Task reminder] {len(msg_items)} task(s) need attention", body)
