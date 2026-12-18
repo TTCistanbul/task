@@ -698,6 +698,7 @@
                                 <span class="text-xs tabular-nums text-slate-500 w-28" x-text="(t._est ? L('約 ', '~') : '') + fmtTime(t._at)"></span>
                                 <span class="px-2 py-0.5 rounded-md text-xs font-bold" :style="badgeStyle(t.assignee)" x-text="t.assignee"></span>
                                 <span class="font-medium text-slate-800" x-text="tx(t, 'title') + (t.company ? '・' + t.company : '')"></span>
+                                <span x-show="t.completedBy" class="text-xs text-emerald-700"><i class="fa-solid fa-check"></i> <span x-text="L(t.completedBy + ' 打勾', 'by ' + t.completedBy)"></span></span>
                             </li>
                         </template>
                     </ul>
@@ -2543,8 +2544,8 @@
                                 const d = all.filter(t => t.status === 'Completed' && this.closedAt(t)).sort((a, b) => this.closedAt(b) - this.closedAt(a))[0];
                                 if (!d) return '';
                                 const est = d.completedAt ? '' : this.L('約 ', '~');
-                                return allDone ? this.L('全部結案於 ', 'All closed ') + est + this.fmtTime(this.closedAt(d))
-                                    : this.L('最近一次打勾：', 'Last checked: ') + est + this.fmtTime(this.closedAt(d)) + '（' + (d.company || this.tx(d, 'title')) + '）';
+                                return allDone ? this.L('全部結案於 ', 'All closed ') + est + this.fmtTime(this.closedAt(d)) + (d.completedBy ? this.L('（最後一個由 ' + d.completedBy + ' 打勾）', ' (last by ' + d.completedBy + ')') : '')
+                                    : this.L('最近一次打勾：', 'Last checked: ') + est + this.fmtTime(this.closedAt(d)) + '（' + (d.company || this.tx(d, 'title')) + (d.completedBy ? this.L('，' + d.completedBy + ' 打勾', ', by ' + d.completedBy) : '') + '）';
                             })()
                         });
                     });
@@ -2764,7 +2765,7 @@
                 },
                 doneLabel(t) {
                     if (!t || t.status !== 'Completed') return '';
-                    if (t.completedAt) return this.L('結案於 ', 'Closed ') + this.fmtTime(t.completedAt) + (t.completedBy ? ' · ' + t.completedBy : '');
+                    if (t.completedAt) return (t.completedBy ? this.L(t.completedBy + ' 打勾結案 · ', 'Checked by ' + t.completedBy + ' · ') : this.L('結案於 ', 'Closed ')) + this.fmtTime(t.completedAt) + (t.completedBy ? '' : this.L('（沒記到是誰）', ' (who not recorded)'));
                     const u = t.updatedAt && (t.updatedAt.toMillis ? t.updatedAt.toMillis() : (t.updatedAt.seconds ? t.updatedAt.seconds * 1000 : 0));
                     return u ? this.L('約 ', 'around ') + this.fmtTime(u) + this.L(' 結案（舊資料，以最後更新時間估計）', ' (estimated from last update)') : this.L('已結案（打勾時間沒有記錄）', 'Closed (time not recorded)');
                 },
