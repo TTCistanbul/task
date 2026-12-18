@@ -778,7 +778,23 @@
                         <button type="submit" class="bg-sky-600 hover:bg-sky-500 text-white text-sm px-4 py-2 rounded-xl font-medium"><i class="fa-solid fa-plus"></i> 新增人物 / Add</button>
                     </form>
                     <p x-show="memberMsg" class="text-xs text-rose-700" x-text="memberMsg"></p>
+                    <div x-show="removing" class="rounded-xl border border-amber-300 bg-amber-50 p-3 flex flex-wrap items-center gap-2 text-sm">
+                        <span class="text-amber-900" x-text="removing ? removing.name + ' 還有 ' + removing.n + ' 項未完成任務，先轉給：' : ''"></span>
+                        <select x-model="moveTo" class="text-sm px-2 py-1.5 bg-white border border-amber-300 rounded-lg">
+                            <template x-for="m in members.filter(m => !removing || m.name !== removing.name)" :key="m.name"><option :value="m.name" x-text="m.name"></option></template>
+                        </select>
+                        <button type="button" @click="confirmRemove()" :disabled="!moveTo" class="bg-amber-600 hover:bg-amber-500 disabled:opacity-40 text-white text-xs px-3 py-1.5 rounded-lg font-semibold">轉移並移除</button>
+                        <button type="button" @click="removing = null" class="text-xs text-slate-600 px-2 py-1.5">取消</button>
+                        <span class="w-full text-[11px] text-amber-800">已結案的任務會保留他的名字當紀錄，不會轉移。</span>
+                    </div>
                     <div class="flex flex-wrap gap-2">
+                        <template x-for="n in strayAssignees" :key="'stray-' + n">
+                            <span class="inline-flex items-center gap-2 pl-3 pr-1 py-1 rounded-xl text-xs font-semibold border border-dashed border-slate-400 text-slate-600 bg-white">
+                                <span x-text="n"></span>
+                                <span class="text-[11px] font-normal" x-text="'不在名單 · ' + openTasksOf(n).length + ' 項未完成'"></span>
+                                <button type="button" @click="removeMember(n)" class="p-1.5 rounded-lg hover:bg-slate-100" :title="'移除 ' + n"><i class="fa-solid fa-xmark"></i></button>
+                            </span>
+                        </template>
                         <template x-for="m in members" :key="m.name">
                             <span class="inline-flex items-center gap-2 pl-3 pr-1 py-1 rounded-xl text-xs font-semibold" :style="`background:${mColor(m.name).soft};color:${mColor(m.name).ink}`">
                                 <span x-text="m.name"></span>
@@ -796,7 +812,7 @@
                         <p class="text-xs text-rose-700 mt-2">如果規則裡有「所有登入者都能讀寫全部資料」的總開關（<code>match /{document=**}</code> 搭配 <code>request.auth != null</code>），一定要拿掉，否則同事還是讀得到全部。</p>
                     </details>
                     <p class="text-xs text-slate-500">每位同事填上登入 email 後，他登入只看得到自己的任務，畫面是英文。通關密碼只存在這台瀏覽器。</p>
-                    <p class="text-xs text-slate-500">新增後每個人會有自己的區塊，區塊寬度自動平均分配（電腦上一排最多 3 個）。還有任務的人不能移除，請先把任務改給別人或刪掉。</p>
+                    <p class="text-xs text-slate-500">新增後每個人會有自己的區塊，區塊寬度自動平均分配（電腦上一排最多 3 個）。移除人物時，他還沒做完的任務會請你選一位同事接手；已結案的任務保留他的名字當紀錄。</p>
                 </div>
 
                 <!-- Bottom Row: Specific 4 Status Category Pills & Search Field -->
@@ -1694,7 +1710,7 @@
                 members: [{ name: 'Donus', c: 0 }, { name: 'Osman', c: 1 }],
                 memberPanel: false,
                 newMemberName: '',
-                memberMsg: '',
+                memberMsg: '', removing: null, moveTo: '',
                 PALETTE: [
                     { main: '#6f8f5e', soft: '#e5eedf', ink: '#3f5634', line: '#c9dbbf' },  // 鼠尾草綠
                     { main: '#c08a2e', soft: '#f8ecd5', ink: '#7a5410', line: '#ecd3a6' },  // 芥末黃
@@ -1709,7 +1725,8 @@
                 get memberNames() {
                     if (this.asStaff) return this.viewName ? [this.viewName] : [];
                     const names = this.members.map(m => m.name);
-                    (this.tasks || []).forEach(t => { if (t.assignee && !names.includes(t.assignee)) names.push(t.assignee); });
+                    // 已移除的人：只有還有未完成任務才留一個區塊（已結案的任務照樣保留他的名字當紀錄）
+                    (this.tasks || []).forEach(t => { if (t.assignee && t.status !== 'Completed' && !names.includes(t.assignee)) names.push(t.assignee); });
                     return names;
                 },
                 mColor(name) {
@@ -1735,14 +1752,41 @@
                     this.newMemberName = '';
                     await this.saveMembers();
                 },
+                // 不在人物名單、但還有未完成任務的人（例如之前直接打名字指派的）
+                get strayAssignees() {
+                    const inList = this.members.map(m => m.name);
+                    return [...new Set((this.tasks || []).filter(t => t.status !== 'Completed' && t.assignee && !inList.includes(t.assignee)).map(t => t.assignee))];
+                },
+                openTasksOf(name) { return (this.tasks || []).filter(t => t.assignee === name && t.status !== 'Completed'); },
                 async removeMember(name) {
                     this.memberMsg = '';
-                    const n = this.tasks.filter(t => t.assignee === name).length;
-                    if (n) { this.memberMsg = `${name} 還有 ${n} 項任務，請先改給別人或刪掉再移除。`; return; }
-                    if (!confirm(`確定移除「${name}」？`)) return;
-                    this.members = this.members.filter(m => m.name !== name);
+                    const n = this.openTasksOf(name).length;
+                    if (n) {   // 還有沒做完的：先選要轉給誰
+                        const others = this.members.map(m => m.name).filter(x => x !== name);
+                        this.removing = { name, n };
+                        this.moveTo = others[0] || '';
+                        return;
+                    }
+                    if (!confirm(`確定移除「${name}」？\n（他已結案的任務會留著當紀錄）`)) return;
+                    await this._dropMember(name);
+                },
+                async confirmRemove() {
+                    const r = this.removing; if (!r || !this.moveTo) return;
+                    const list = this.openTasksOf(r.name);
+                    if (!confirm(`把「${r.name}」的 ${list.length} 項未完成任務轉給 ${this.moveTo}，然後移除 ${r.name}？`)) return;
+                    const who = this.whoAmI();
+                    await Promise.all(list.map(t => this.patchTask(t, { assignee: this.moveTo },
+                        { _log: [{ at: Date.now(), by: who, kind: 'reassign', text: `${r.name} → ${this.moveTo}` }] })));
+                    await this._dropMember(r.name);
+                    this.memberMsg = `已把 ${list.length} 項任務轉給 ${this.moveTo}，並移除 ${r.name}。`;
+                    this.removing = null;
+                },
+                async _dropMember(name) {
+                    if (this.members.some(m => m.name === name)) {
+                        this.members = this.members.filter(m => m.name !== name);
+                        await this.saveMembers();
+                    }
                     if (this.selectedMember === name) this.selectedMember = 'All';
-                    await this.saveMembers();
                 },
                 meetingModal: false,
                 goalModal: false,
