@@ -570,6 +570,9 @@
                         <div class="text-base font-bold" x-text="'EBS 申請截止（' + ebsSoonCount + ' 項 30 天內）'"></div>
                         <div class="sub" x-text="'Exhibition／Sourcing · 每個工作日早上從管控表同步' + (ebsSyncedLabel ? ' · 上次 ' + ebsSyncedLabel : '')"></div>
                     </div>
+                    <button type="button" x-show="ebsList.filter(x => x.days <= 30 && ebsMissing(x).length).length" @click="ebsAssignAll()"
+                            class="text-xs font-semibold px-3 py-1.5 rounded-lg" style="background:#c8693c;color:#fff"
+                            x-text="'30 天內全部指派（' + ebsList.filter(x => x.days <= 30 && ebsMissing(x).length).length + ' 項）'"></button>
                     <a :href="ebs.sheetUrl || EBS_SHEET" target="_blank" rel="noopener" class="text-xs font-semibold px-3 py-1.5 rounded-lg" style="background:rgba(255,255,255,.15);color:#fff">開管控表</a>
                     <button type="button" @click="ebsCollapsed = !ebsCollapsed; try { localStorage.setItem('task_ebs_collapsed', ebsCollapsed ? '1' : '') } catch (e) {}"
                             class="text-xs font-semibold px-3 py-1.5 rounded-lg" style="background:rgba(255,255,255,.15);color:#fff" x-text="ebsCollapsed ? '展開' : '收合'"></button>
@@ -591,6 +594,16 @@
                                 <div class="text-sm font-bold mt-1" style="color:#2f3b3b" x-text="e.name"></div>
                                 <div class="text-[11px]" style="color:#6b7a78" x-text="'表上寫：' + e.deadlineText + (e.eventText ? ' · 活動 ' + e.eventText : '') + (e.ebsOpen ? ' · EBS 開放 ' + e.ebsOpen.slice(5).replace('-', '/') : '')"></div>
                                 <div x-show="e.note" class="text-[11px] font-semibold" style="color:#9a4a22" x-text="'⚠ ' + e.note"></div>
+                            </div>
+                            <div class="shrink-0 flex flex-col items-end gap-1">
+                                <template x-for="a in ebsAssigned(e)" :key="a.assignee">
+                                    <button type="button" @click="goToTask(a.task)" class="text-[11px] font-semibold px-2 py-1 rounded-lg"
+                                            :style="a.task.status === 'Completed' ? 'background:#d9efed;color:#1f4b4f' : 'background:#fff;color:#24605f;border:1px solid #c3dedb'"
+                                            x-text="(a.task.status === 'Completed' ? '✓ ' + a.assignee + ' 已完成' : '已指派 ' + a.assignee)"></button>
+                                </template>
+                                <button type="button" x-show="ebsMissing(e).length" @click="ebsAssign(e)"
+                                        class="text-xs font-bold px-3 py-1.5 rounded-lg text-white" style="background:#24605f"
+                                        x-text="'指派任務' + (ebsMissing(e).length ? '給 ' + ebsMissing(e).join('、') : '')"></button>
                             </div>
                         </div>
                     </template>
@@ -2229,6 +2242,55 @@
                         return { ...e, days, dateLabel: m + '/' + d,
                             when: days < 0 ? '已過 ' + (-days) + ' 天' : days === 0 ? '今天截止' : '還有 ' + days + ' 天' };
                     }).filter(e => isFinite(e.days) && e.days >= -3).sort((a, b) => a.days - b.days);
+                },
+                ebsKey(e) { return [e.kind, e.deadline, e.name].join('|'); },
+                ebsAssigned(e) {
+                    const k = this.ebsKey(e);
+                    return (this.allTasks || []).filter(t => !t.deleted && t.ebsKey === k).map(t => ({ assignee: t.assignee, task: t }));
+                },
+                ebsMissing(e) {
+                    const have = this.ebsAssigned(e).map(a => a.assignee);
+                    return (e.pm || []).filter(p => !have.includes(p));
+                },
+                async ebsAssign(e, quiet) {
+                    const miss = this.ebsMissing(e);
+                    if (!miss.length) return 0;
+                    const unknown = miss.filter(p => !this.memberNames.includes(p));
+                    if (unknown.length && !quiet && !confirm(unknown.join('、') + ' 不在「人物」名單裡，還是要建立任務嗎？（他登入不了，也收不到提醒信，除非你在人物裡加上他和 email）')) return 0;
+                    const [y, m, d] = e.deadline.split('-').map(Number);
+                    const cp = new Date(y, m - 1, d - 7), t0 = new Date(); t0.setHours(0, 0, 0, 0);
+                    const pad = n => String(n).padStart(2, '0');
+                    const cpIso = cp > t0 ? `${cp.getFullYear()}-${pad(cp.getMonth() + 1)}-${pad(cp.getDate())}` : '';
+                    const base = Date.now(), who = this.whoAmI();
+                    const kindZh = e.kind === 'Exhibition' ? '展覽' : 'Sourcing';
+                    const info = `${kindZh}｜活動 ${e.eventText || e.eventDate || '—'}｜EBS 截止 ${m}/${d}（表上寫：${e.deadlineText}）` + (e.ebsOpen ? `｜EBS 開放 ${e.ebsOpen.slice(5).replace('-', '/')}` : '') + '\n資料來源：業務執行管控表';
+                    const infoEn = `${e.kind} | Event ${e.eventText || e.eventDate || '—'} | EBS deadline ${d}/${m}` + '\nSource: 2027 Project Schedule sheet';
+                    await Promise.all(miss.map((pm, i) => this.saveOne({
+                        id: base + i, assignee: pm, ebsKey: this.ebsKey(e),
+                        title: `EBS 報名截止：${e.name}`, titleEn: `EBS deadline: ${e.name}`,
+                        company: '', contact: '', phone: '',
+                        status: 'Not Started', stars: 4, waitingFor: '',
+                        checkpoint: cpIso ? '一週前確認報名進度' : '', checkpointDate: cpIso,
+                        deadline: '', deadlineDate: e.deadline,
+                        currentStatus: '', currentStatusEn: '',
+                        proposedSolution: '在 EBS 系統完成報名', proposedSolutionEn: 'Complete the registration in EBS',
+                        managerNotes: info, managerNotesEn: infoEn,
+                        log: [{ at: base, by: who, status: 'Not Started', text: '從 EBS 截止日指派' }]
+                    })));
+                    if (!quiet) { this.trMsg = `已指派給 ${miss.join('、')}`; setTimeout(() => { if (!this._trBusy && !this.trError) this.trMsg = ''; }, 3000); }
+                    return miss.length;
+                },
+                async ebsAssignAll() {
+                    const list = this.ebsList.filter(x => x.days <= 30 && this.ebsMissing(x).length);
+                    if (!list.length) return;
+                    const lines = list.map(e => `${e.dateLabel} ${e.name} → ${this.ebsMissing(e).join('、')}`).join('\n');
+                    if (!confirm('要建立這些任務嗎？\n\n' + lines)) return;
+                    let n = 0; for (const e of list) n += await this.ebsAssign(e, true);
+                    this.trMsg = `已建立 ${n} 個 EBS 任務`; setTimeout(() => { if (!this._trBusy && !this.trError) this.trMsg = ''; }, 3000);
+                },
+                goToTask(t) {
+                    this.goToDue({ key: this.groupKey(t), count: 1, ids: [t.id] });
+                    if (t.status === 'Completed') this.viewMode = 'All';
                 },
                 get ebsSoonCount() { return this.ebsList.filter(e => e.days <= 30).length; },
                 get ebsSyncedLabel() {
