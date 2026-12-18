@@ -47,3 +47,14 @@ openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in task-backup-2026-12-07.json
 ## 5. 更新 Firestore 規則
 
 網頁的「人物」面板裡，有更新過的 taskTracker 規則（多了：同事不能改主管備註、進度紀錄只能增加不能刪除）。請複製後貼到 Firebase 主控台 → Firestore → 規則，然後發布。
+
+## 4. EBS 截止日（業務執行管控表）
+
+每個工作日早上的提醒流程會先去下載「2027 Project Schedule-業務執行管控表」，從 **Exhibition 2027**、**Sourcing 2027** 分頁抓 EBS 截止日，存到 Firebase 的 `taskTracker/_ebs`：
+
+- 網頁上（只有 Eva、Tasha 看得到）會多一塊「EBS 申請截止」，列出已過 3 天內～30 天內的截止日，可展開看全部
+- 總表信裡會多一段「EBS 申請截止（14 天內）」
+- 要馬上更新：Actions → **Sync EBS deadlines** → Run workflow
+- 管控表必須維持「知道連結的人都能檢視」，不然抓不到（抓不到時網頁會顯示警告，並沿用上次的資料）
+- 明年換新檔：在 repo secrets 加 `EBS_SHEET_ID`（試算表網址 /d/ 後面那串），網頁上的連結也要改 `index.html` 裡的 `EBS_SHEET`
+- 截止日欄位沒寫年份（例如 1/15）→ 取活動開始日之前最近的那一年；寫了年份但比活動早一年以上（例如 2026/2/26 對 2027 年 4 月的展）→ 當作打錯並在網頁上標 ⚠

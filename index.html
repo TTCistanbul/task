@@ -346,6 +346,9 @@
                         <i class="fa-solid fa-layer-group"></i>
                         <span>新增大項 <span class="text-[10px] opacity-80">/ Group</span></span>
                     </button>
+                    <a :href="(ebs && ebs.sheetUrl) || EBS_SHEET" target="_blank" rel="noopener" class="bg-emerald-700 hover:bg-emerald-600 text-white border border-emerald-600 text-xs sm:text-sm px-3 py-2 rounded-xl font-medium transition flex items-center gap-1.5" :title="L('2027 業務執行管控表（Google 試算表）', '2027 project schedule (Google Sheets)')">
+                        <i class="fa-solid fa-table"></i><span>管控表 <span class="text-[10px] opacity-80">/ Schedule</span></span>
+                    </a>
                     <button @click="exportCSV()" class="bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs sm:text-sm px-3 py-2 rounded-xl font-medium transition flex items-center gap-1.5" title="匯出 CSV / Export CSV">
                         <i class="fa-solid fa-file-csv"></i>
                         <span class="hidden sm:inline">匯出 CSV</span>
@@ -556,6 +559,44 @@
                         </template>
                     </div>
                     <p class="text-xs px-4 pb-3 pt-2" style="color:#6b7a78" x-text="L('點任一項會捲到那張任務卡', 'Tap a task to jump to it')"></p>
+                </div>
+            </section>
+
+            <!-- ===== EBS 申請截止：每天早上從管控表的 Exhibition／Sourcing 分頁同步 ===== -->
+            <section x-show="isManager && !asStaff && (ebsList.length || ebs.error)" class="due-block no-print mb-6">
+                <div class="due-head">
+                    <i class="fa-regular fa-calendar-check text-lg" style="color:#f3c9ad"></i>
+                    <div class="flex-1 min-w-0">
+                        <div class="text-base font-bold" x-text="'EBS 申請截止（' + ebsSoonCount + ' 項 30 天內）'"></div>
+                        <div class="sub" x-text="'Exhibition／Sourcing · 每個工作日早上從管控表同步' + (ebsSyncedLabel ? ' · 上次 ' + ebsSyncedLabel : '')"></div>
+                    </div>
+                    <a :href="ebs.sheetUrl || EBS_SHEET" target="_blank" rel="noopener" class="text-xs font-semibold px-3 py-1.5 rounded-lg" style="background:rgba(255,255,255,.15);color:#fff">開管控表</a>
+                    <button type="button" @click="ebsCollapsed = !ebsCollapsed; try { localStorage.setItem('task_ebs_collapsed', ebsCollapsed ? '1' : '') } catch (e) {}"
+                            class="text-xs font-semibold px-3 py-1.5 rounded-lg" style="background:rgba(255,255,255,.15);color:#fff" x-text="ebsCollapsed ? '展開' : '收合'"></button>
+                </div>
+                <div x-show="!ebsCollapsed" class="px-3 py-3 space-y-2">
+                    <p x-show="ebs.error" class="text-xs px-2 py-1.5 rounded-lg" style="background:#f9ece4;color:#9a4a22" x-text="'⚠ ' + ebs.error + '（先顯示上次抓到的資料）'"></p>
+                    <template x-for="e in (ebsAll ? ebsList : ebsList.filter(x => x.days <= 30))" :key="e.kind + e.deadline + e.name">
+                        <div class="flex items-start gap-3 rounded-xl px-3 py-2 border"
+                             :style="e.days < 0 ? 'background:#f9ece4;border-color:#ecd2c2' : e.days <= 7 ? 'background:#f8efdc;border-color:#ecd9b3' : 'background:#eaf5f3;border-color:#c3dedb'">
+                            <div class="text-center shrink-0 w-14">
+                                <div class="text-sm font-extrabold" x-text="e.dateLabel"></div>
+                                <div class="text-[11px] font-semibold" :style="e.days < 0 ? 'color:#9a4a22' : e.days <= 7 ? 'color:#7a5410' : 'color:#24605f'" x-text="e.when"></div>
+                            </div>
+                            <div class="min-w-0 flex-1">
+                                <div class="flex flex-wrap items-center gap-1.5 text-xs">
+                                    <span class="px-2 py-0.5 rounded-md font-bold" :style="e.kind === 'Exhibition' ? 'background:#e6eaee;color:#404d5a' : 'background:#f4e8dc;color:#6e4626'" x-text="e.kind === 'Exhibition' ? '展覽' : 'Sourcing'"></span>
+                                    <template x-for="p in (e.pm || [])" :key="p"><span class="px-2 py-0.5 rounded-md font-bold" :style="badgeStyle(p)" x-text="p"></span></template>
+                                </div>
+                                <div class="text-sm font-bold mt-1" style="color:#2f3b3b" x-text="e.name"></div>
+                                <div class="text-[11px]" style="color:#6b7a78" x-text="'表上寫：' + e.deadlineText + (e.eventText ? ' · 活動 ' + e.eventText : '') + (e.ebsOpen ? ' · EBS 開放 ' + e.ebsOpen.slice(5).replace('-', '/') : '')"></div>
+                                <div x-show="e.note" class="text-[11px] font-semibold" style="color:#9a4a22" x-text="'⚠ ' + e.note"></div>
+                            </div>
+                        </div>
+                    </template>
+                    <p x-show="!ebsList.filter(x => x.days <= 30).length && !ebsAll" class="text-xs text-slate-500 px-2">30 天內沒有 EBS 截止日。</p>
+                    <button type="button" x-show="ebsList.some(x => x.days > 30)" @click="ebsAll = !ebsAll" class="text-xs font-semibold underline px-2" style="color:#24605f"
+                            x-text="ebsAll ? '只看 30 天內' : '看全部 ' + ebsList.length + ' 個截止日'"></button>
                 </div>
             </section>
 
@@ -1695,6 +1736,8 @@
                 gEdit: {},
                 trashModal: false,
                 newGroupModal: false,
+                ebs: {}, ebsAll: false, EBS_SHEET: 'https://docs.google.com/spreadsheets/d/1aFR82hgzjJqA4_yOtLV1eD4qQs7UO1MI/edit',
+                ebsCollapsed: (function () { try { return !!localStorage.getItem('task_ebs_collapsed'); } catch (e) { return false; } })(),
                 voiceModal: false, voiceText: '', listening: false, voiceErr: '', _rec: null,
                 ng: {},
                 _formOrig: null,
@@ -2001,6 +2044,8 @@
                         this._unsub = this._col.onSnapshot(snap => {
                             const cfg = snap.docs.find(d => d.id === '_members');
                             if (cfg) onMembers(cfg.data());
+                            const ebsDoc = snap.docs.find(d => d.id === '_ebs');
+                            this.ebs = ebsDoc ? ebsDoc.data() : {};
                             onTasks(snap.docs, snap.metadata.fromCache, snap.empty);
                         }, err => this.handleError(err));
                     } else {
@@ -2173,6 +2218,22 @@
                     return s ? Math.floor((Date.now() - s) / 864e5) : 0;
                 },
                 waitingOf(t) { return this.asStaff ? (t.waitingForEn || t.waitingFor || '') : (t.waitingFor || t.waitingForEn || ''); },
+
+                // ===== EBS 申請截止（資料來自 taskTracker/_ebs，GitHub Actions 每天同步） =====
+                get ebsList() {
+                    const t0 = new Date(); t0.setHours(0, 0, 0, 0);
+                    return (this.ebs.items || []).map(e => {
+                        const [y, m, d] = String(e.deadline || '').split('-').map(Number);
+                        const days = Math.round((new Date(y, m - 1, d) - t0) / 864e5);
+                        return { ...e, days, dateLabel: m + '/' + d,
+                            when: days < 0 ? '已過 ' + (-days) + ' 天' : days === 0 ? '今天截止' : '還有 ' + days + ' 天' };
+                    }).filter(e => isFinite(e.days) && e.days >= -3).sort((a, b) => a.days - b.days);
+                },
+                get ebsSoonCount() { return this.ebsList.filter(e => e.days <= 30).length; },
+                get ebsSyncedLabel() {
+                    const t = this.ebs.syncedAt; const d = t && t.toDate ? t.toDate() : null;
+                    return d ? `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}` : '';
+                },
 
                 // ===== 用講的新增 =====
                 get voiceSupported() { return !!(window.SpeechRecognition || window.webkitSpeechRecognition); },

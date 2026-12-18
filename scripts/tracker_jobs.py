@@ -4,6 +4,7 @@
 
   python scripts/tracker_jobs.py remind   # 每個工作日早上：寄到期／卡住／沒完成日提醒
   python scripts/tracker_jobs.py backup   # 每週：把 Firestore 匯出成 JSON，再加密
+  python scripts/tracker_jobs.py ebs      # 只同步「業務執行管控表」的 EBS 截止日（remind 也會先做這步）
 
 需要的 GitHub Secrets（Settings → Secrets and variables → Actions）：
   FIREBASE_SERVICE_ACCOUNT  Firebase 服務帳戶金鑰（整個 JSON 內容）
@@ -13,6 +14,8 @@
 
 提醒的規則跟網頁上的「需要注意的任務」視窗一樣：
   已過期、今天到期、3 天內到期（同一封信）
+EBS 截止日：從管控表的 Exhibition／Sourcing 分頁抓，存到 taskTracker/_ebs 給網頁顯示；
+  總表信裡列出 14 天內（含已過 3 天內）的 EBS 截止日
 """
 import datetime as dt
 import json
@@ -155,6 +158,55 @@ def send(to, subject, message):
     if r.status_code != 200:
         raise RuntimeError(f"EmailJS {r.status_code}: {r.text[:200]}")
 
+EBS_DAYS_AHEAD = 14
+
+
+def sync_ebs(client):
+    """抓管控表 → 存進 taskTracker/_ebs。回傳 (items, 錯誤訊息)；抓不到時沿用上次存的資料"""
+    from firebase_admin import firestore
+    sys.path.insert(0, str(Path(__file__).parent))
+    import ebs_sheet
+    sid = os.environ.get("EBS_SHEET_ID") or ebs_sheet.SHEET_ID
+    ref_doc = client.collection("taskTracker").document("_ebs")
+    try:
+        items, tabs = ebs_sheet.fetch_ebs(sid, today())
+        ref_doc.set({"items": items, "tabs": tabs, "sheetUrl": ebs_sheet.sheet_url(sid),
+                     "syncedAt": firestore.SERVER_TIMESTAMP, "error": ""})
+        print("EBS 截止日：", "、".join(tabs))
+        return items, ""
+    except Exception as e:
+        msg = f"EBS 截止日同步失敗：{e}"
+        print("::warning::" + msg)
+        try:
+            ref_doc.set({"error": msg, "errorAt": firestore.SERVER_TIMESTAMP}, merge=True)
+            old = ref_doc.get()
+            return ((old.to_dict() or {}).get("items", []) if old.exists else []), msg
+        except Exception:
+            return [], msg
+
+
+def ebs_lines(items, ref):
+    """總表信用：已過 3 天內 ～ 14 天內的 EBS 截止日"""
+    out = []
+    for it in items:
+        try:
+            d = dt.date.fromisoformat(it["deadline"])
+        except Exception:
+            continue
+        days = (d - ref).days
+        if -3 <= days <= EBS_DAYS_AHEAD:
+            when = "今天截止" if days == 0 else (f"已過 {-days} 天" if days < 0 else f"還有 {days} 天")
+            pm = "、".join(it.get("pm") or [])
+            line = f"{d:%m/%d}（{when}）[{it['kind']}] {it['name']}" + (f"｜{pm}" if pm else "")
+            if it.get("note"):
+                line += f"｜⚠ {it['note']}"
+            out.append(line)
+    return out
+
+
+def ebs():
+    sync_ebs(db())
+
 
 def remind():
     missing = [k for k in ("EMAILJS_PRIVATE_KEY",) if not os.environ.get(k)]
@@ -165,6 +217,8 @@ def remind():
         print("週末不寄提醒")
         return
     client = db()
+    ebs_items, ebs_err = sync_ebs(client)
+    ebs_list = ebs_lines(ebs_items, ref)
     docs = list(client.collection("taskTracker").stream())
     members = next((d.to_dict().get("members", []) for d in docs if d.id == "_members"), [])
     emails = {m.get("name"): (m.get("email") or "").strip().lower() for m in members}
@@ -189,8 +243,14 @@ def remind():
 
     # 給管理者的總表（中文）
     summary_to = os.environ.get("REMIND_CC") or "evatzeng@taitra.org.tw"
-    if by_person:
+    if by_person or ebs_list or ebs_err:
         lines = []
+        if ebs_list or ebs_err:
+            lines.append(f"【EBS 申請截止（{EBS_DAYS_AHEAD} 天內）】")
+            lines += [f"  - {x}" for x in ebs_list] or ["  （沒有）"]
+            if ebs_err:
+                lines.append(f"  ⚠ {ebs_err}")
+            lines.append("")
         for name, items in sorted(by_person_zh.items()):
             lines.append(f"【{name}】")
             for key, zh in SECTION_ZH.items():
@@ -231,4 +291,4 @@ def backup():
 
 
 if __name__ == "__main__":
-    {"remind": remind, "backup": backup}[sys.argv[1]]()
+    {"remind": remind, "backup": backup, "ebs": ebs}[sys.argv[1]]()

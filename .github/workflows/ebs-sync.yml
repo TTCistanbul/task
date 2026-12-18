@@ -1,0 +1,20 @@
+name: Sync EBS deadlines
+
+# 手動更新「業務執行管控表」的 EBS 截止日（平常每個工作日早上的提醒信流程會自動同步一次）
+# Actions → Sync EBS deadlines → Run workflow
+on:
+  workflow_dispatch: {}
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - run: pip install firebase-admin requests openpyxl
+      - name: Sync
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+        run: python scripts/tracker_jobs.py ebs
