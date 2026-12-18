@@ -35,6 +35,112 @@
     <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
     <!-- 打勾慶祝的彩帶 -->
     <script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.9.3/dist/confetti.browser.min.js"></script>
+    <script>
+    // ==VOICE-PARSER-START==
+    // 用講的新增任務：把一句話拆成任務欄位（負責人、日期、星等、狀態）
+    function splitVoiceTasks(text) {
+        return String(text || '').split(/\n|下一個|下一件|下一項|下一筆|另外一件|另一件/)
+            .map(s => s.replace(/^[\s，,。；;、]+|[\s，,。；;、]+$/g, '')).filter(Boolean);
+    }
+    function parseVoiceTask(raw, members, today) {
+        const T = today ? new Date(today) : new Date(); T.setHours(0, 0, 0, 0);
+        const pad = n => String(n).padStart(2, '0');
+        const fmt = d => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+        const add = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
+        const CN = { 零: 0, 〇: 0, 一: 1, 二: 2, 兩: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9 };
+        const num = s => {
+            if (/^\d+$/.test(s)) return +s;
+            if (s.includes('十')) { const [a, b] = s.split('十'); return (a ? CN[a] : 1) * 10 + (b ? CN[b] : 0); }
+            return CN[s] ?? NaN;
+        };
+        const WD = { 一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 日: 0, 天: 0, 1: 1, 2: 2, 3: 3, 4: 4, 5: 5, 6: 6, 7: 0 };
+        const N = '(\\d{1,2}|[一二兩三四五六七八九十]{1,3})';
+        let text = String(raw || '').trim();
+        const out = { title: '', assignee: '', stars: 0, status: '', waitingFor: '', deadlineDate: '', checkpointDate: '', company: '' };
+
+        // 1) 負責人：名單上的名字，或常見的中文聽寫結果
+        const ALIAS = { Murat: '穆拉特|穆拉|木拉特|牧拉特', Nazan: '娜贊|那贊|納贊|娜讚|納讚|娜贊恩', Tasha: '塔莎|泰莎|主任', Eva: '我自己|伊娃|艾娃' };
+        for (const m of (members || [])) {
+            const alt = [m.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')].concat(ALIAS[m] ? ALIAS[m].split('|') : []).join('|');
+            const re = new RegExp('(請|給|交給|指派給?|讓|叫)?\\s*(' + alt + ')\\s*(負責|處理|來做|去做|幫忙)?', 'i');
+            const mm = text.match(re);
+            if (mm) { out.assignee = m; text = text.replace(mm[0], ' '); break; }
+        }
+
+        // 2) 重要性
+        let st = text.match(new RegExp(N + '\\s*(顆星|星)'));
+        if (st) { out.stars = Math.min(5, num(st[1]) || 0); text = text.replace(st[0], ' '); }
+        else if ((st = text.match(/(非常|超級|超|特別)(重要|急|緊急)|十萬火急|最優先/))) { out.stars = 5; text = text.replace(st[0], ' '); }
+        else if ((st = text.match(/很(重要|急)|緊急|急件|優先/))) { out.stars = 4; text = text.replace(st[0], ' '); }
+        else if ((st = text.match(/重要/))) { out.stars = 3; text = text.replace(st[0], ' '); }
+        else if ((st = text.match(/不急|有空再做|不重要/))) { out.stars = 1; text = text.replace(st[0], ' '); }
+
+        // 3) 日期（「檢查點／先確認」後面的日期當中途檢查點，其餘當預計完成日）
+        const found = [];
+        const rules = [
+            [/今天|今日/, () => T],
+            [/明天|明日/, () => add(T, 1)],
+            [/大後天/, () => add(T, 3)],
+            [/後天/, () => add(T, 2)],
+            [new RegExp('(下下|下)(週|周|禮拜|星期|個禮拜|個星期)([一二三四五六日天1-7])'), m => {
+                const mon = add(T, -((T.getDay() + 6) % 7)); const off = (WD[m[3]] + 6) % 7;
+                return add(mon, (m[1] === '下下' ? 14 : 7) + off); }],
+            [new RegExp('(這|本)?(週|周|禮拜|星期)([一二三四五六日天1-7])'), m => {
+                if (m[1]) { const mon = add(T, -((T.getDay() + 6) % 7)); return add(mon, (WD[m[3]] + 6) % 7); }
+                return add(T, (WD[m[3]] - T.getDay() + 7) % 7); }],
+            [/下(週|周|禮拜|星期|個禮拜)(內|前|底)?/, () => { const mon = add(T, -((T.getDay() + 6) % 7)); return add(mon, 11); }],
+            [/(這|本)(週|周|禮拜|星期)(內|前|底)?/, () => { const mon = add(T, -((T.getDay() + 6) % 7)); return add(mon, 4); }],
+            [/下個?月底/, () => new Date(T.getFullYear(), T.getMonth() + 2, 0)],
+            [/月底|這個月底|本月底/, () => new Date(T.getFullYear(), T.getMonth() + 1, 0)],
+            [new RegExp(N + '\\s*(天|日)(內|後|之內|以內)'), m => add(T, num(m[1]))],
+            [new RegExp('(?:(\\d{4})\\s*年)?\\s*' + N + '\\s*月\\s*' + N + '\\s*(號|日)?'), m => {
+                let d = new Date(m[1] ? +m[1] : T.getFullYear(), num(m[2]) - 1, num(m[3]));
+                if (!m[1] && d < add(T, -30)) d.setFullYear(d.getFullYear() + 1); return d; }],
+            [/(\d{1,2})\/(\d{1,2})/, m => { let d = new Date(T.getFullYear(), +m[1] - 1, +m[2]); if (d < add(T, -30)) d.setFullYear(d.getFullYear() + 1); return d; }],
+        ];
+        for (const [re, fn] of rules) {
+            let m; const g = new RegExp(re.source, 'g');
+            while ((m = g.exec(text))) {
+                if (found.some(f => m.index < f.end && m.index + m[0].length > f.start)) continue;
+                const d = fn(m); if (!d || isNaN(d)) continue;
+                found.push({ start: m.index, end: m.index + m[0].length, d });
+            }
+        }
+        found.sort((a, b) => b.start - a.start);   // 從後面往前挖掉，位置才不會跑掉
+        for (const f of found) {
+            const before = text.slice(Math.max(0, f.start - 8), f.start);
+            const isCp = /(檢查點|中途|先確認|先檢查|先回報|進度確認)[\s:：在於]*$/.test(before);
+            if (isCp && !out.checkpointDate) out.checkpointDate = fmt(f.d);
+            else if (!out.deadlineDate) out.deadlineDate = fmt(f.d);
+            else if (!out.checkpointDate) out.checkpointDate = fmt(f.d);
+            let s = f.start, e = f.end;
+            const pre = text.slice(0, s).match(/(檢查點|中途檢查|先確認|截止日?期?|期限|deadline|到期日?|在|於)[\s:：]*$/i);
+            if (pre) s -= pre[0].length;
+            const post = text.slice(e).match(/^\s*(之前|以前|前|截止|到期|為止|要完成|完成)/);
+            if (post) e += post[0].length;
+            text = text.slice(0, s) + ' ' + text.slice(e);
+        }
+        if (out.checkpointDate && out.deadlineDate && out.checkpointDate > out.deadlineDate) [out.checkpointDate, out.deadlineDate] = [out.deadlineDate, out.checkpointDate];
+
+        // 4) 狀態
+        let w;
+        if ((w = text.match(/(還沒開始|尚未開始|還沒動)/))) { out.status = 'Not Started'; text = text.replace(w[0], ' '); }
+        else if ((w = text.match(/(卡在|在等|等待|等)([^，,。；;\s]{2,20})/)) && !/等等|等一下/.test(w[0])) {
+            out.status = 'Pending'; out.waitingFor = w[2].replace(/^(待)/, ''); }
+
+        // 5) 公司：「公司是 X」「跟 X 公司」
+        const co = text.match(/(?:公司|廠商|客戶|買主)(?:是|叫|:|：)\s*([A-Za-zÇĞİÖŞÜçğıöşü0-9&.\- ]{2,40})/);
+        if (co) out.company = co[1].trim();
+
+        // 6) 剩下的就是任務名稱
+        out.title = text.replace(/^(要|得|需要|麻煩|幫我|記得)\s*/, '')
+            .replace(/[，,。；;、]\s*(?=[，,。；;、]|$)/g, '')
+            .replace(/\s{2,}/g, ' ').replace(/^[\s，,。；;、]+|[\s，,。；;、]+$/g, '')
+            .replace(/^(要|得|需要|去|來)\s*/, '').trim();
+        return out;
+    }
+    // ==VOICE-PARSER-END==
+    </script>
     <style>
         @media print {
             .no-print { display: none !important; }
@@ -231,6 +337,10 @@
                     <button @click="openModal(null)" class="bg-sky-600 hover:bg-sky-500 text-white text-xs sm:text-sm px-3.5 py-2 rounded-xl font-medium shadow-xs transition flex items-center gap-1.5">
                         <i class="fa-solid fa-plus"></i>
                         <span>新增任務 <span class="text-[10px] opacity-80">/ Add</span></span>
+                    </button>
+                    <button @click="openVoice()" class="bg-rose-600 hover:bg-rose-500 text-white text-xs sm:text-sm px-3.5 py-2 rounded-xl font-medium shadow-xs transition flex items-center gap-1.5" title="用講的新增任務 / Add by voice">
+                        <i class="fa-solid fa-microphone"></i>
+                        <span>用講的 <span class="text-[10px] opacity-80">/ Voice</span></span>
                     </button>
                     <button @click="openNewGroup()" class="bg-sky-800 hover:bg-sky-700 text-white border border-sky-600 text-xs sm:text-sm px-3.5 py-2 rounded-xl font-medium shadow-xs transition flex items-center gap-1.5" title="一次建立同一件事的多個對象 / Create several items at once">
                         <i class="fa-solid fa-layer-group"></i>
@@ -1248,6 +1358,60 @@
             </div>
         </div>
 
+        <!-- ===== 用講的新增 Modal ===== -->
+        <div x-show="voiceModal" x-cloak class="fixed inset-0 z-50 overflow-y-auto no-print" role="dialog" aria-modal="true">
+            <div class="flex items-center justify-center min-h-screen px-4 py-6">
+                <div @click="closeVoice()" class="fixed inset-0 bg-slate-900/60"></div>
+                <div class="relative bg-white rounded-2xl shadow-xl w-full max-w-lg overflow-hidden">
+                    <div class="bg-slate-900 px-6 py-4 flex items-center justify-between text-white">
+                        <h3 class="text-base font-bold" x-text="L('用講的新增任務', 'Add tasks by voice')"></h3>
+                        <button @click="closeVoice()" class="text-slate-400 hover:text-white"><i class="fa-solid fa-xmark text-xl"></i></button>
+                    </div>
+                    <div class="p-5 space-y-4">
+                        <div class="flex flex-col items-center gap-2">
+                            <button type="button" x-show="voiceSupported" @click="toggleListen()"
+                                :class="listening ? 'bg-rose-600 animate-pulse' : 'bg-sky-600 hover:bg-sky-500'"
+                                class="w-20 h-20 rounded-full text-white text-3xl shadow-lg transition flex items-center justify-center">
+                                <i class="fa-solid" :class="listening ? 'fa-stop' : 'fa-microphone'"></i>
+                            </button>
+                            <p class="text-xs text-slate-500 text-center" x-show="voiceSupported"
+                               x-text="listening ? L('聽著呢…講完按停止', 'Listening… tap to stop') : L('按一下開始講', 'Tap and speak')"></p>
+                            <p class="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg p-2 text-center" x-show="!voiceSupported || voiceErr"
+                               x-text="voiceErr || L('這個瀏覽器不支援網頁語音，請點下面的框框，用鍵盤上的麥克風 🎤 講。', 'This browser has no web speech. Tap the box below and use the keyboard mic 🎤.')"></p>
+                        </div>
+                        <div>
+                            <textarea x-model="voiceText" x-ref="voiceBox" rows="3"
+                                :placeholder="L('例：請 Murat 下週三前跟 KIRPART 確認報價，四顆星。下一個，Nazan 後天打電話給 Arçelik', 'e.g. Call Arçelik by Friday, four stars')"
+                                class="w-full text-sm p-2.5 bg-slate-50 border border-slate-300 rounded-xl focus:ring-2 focus:ring-sky-500 focus:outline-none"></textarea>
+                            <p class="text-[11px] text-slate-500 mt-1" x-text="L('可以直接改文字。講「下一個」或換行＝下一筆任務。會抓：人名、日期（明天、下週三、12月25號、月底、3天內）、「檢查點＋日期」、「四顆星／很重要」、「在等…」。', 'Edit freely. Say “next” or new line for another task.')"></p>
+                        </div>
+                        <div class="space-y-2" x-show="voiceItems.length">
+                            <template x-for="(v, i) in voiceItems" :key="i">
+                                <div class="rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm">
+                                    <div class="font-semibold text-slate-800" x-text="v.title || L('（沒有任務名稱）', '(no title)')"></div>
+                                    <div class="flex flex-wrap gap-x-3 gap-y-1 mt-1 text-xs text-slate-600">
+                                        <span><i class="fa-solid fa-user"></i> <span x-text="v.assignee || voiceDefaultAssignee()"></span></span>
+                                        <span x-show="v.deadlineDate" class="text-rose-700"><i class="fa-regular fa-calendar"></i> <span x-text="L('完成 ', 'Due ') + v.deadlineDate"></span></span>
+                                        <span x-show="v.checkpointDate" class="text-sky-700"><i class="fa-solid fa-flag"></i> <span x-text="L('檢查點 ', 'Check ') + v.checkpointDate"></span></span>
+                                        <span x-show="v.stars" class="text-amber-600" x-text="'★'.repeat(v.stars)"></span>
+                                        <span x-show="v.status === 'Pending'" class="text-amber-800" x-text="L('等：', 'Waiting: ') + v.waitingFor"></span>
+                                        <span x-show="v.status === 'Not Started'" x-text="L('尚未開始', 'Not started')"></span>
+                                    </div>
+                                </div>
+                            </template>
+                        </div>
+                        <div class="flex flex-wrap justify-end gap-2 pt-3 border-t">
+                            <button type="button" @click="closeVoice()" class="px-4 py-2 text-sm text-slate-600 hover:bg-slate-100 rounded-xl" x-text="L('取消', 'Cancel')"></button>
+                            <button type="button" x-show="voiceItems.length === 1" @click="voiceToForm()" class="px-4 py-2 text-sm bg-slate-200 hover:bg-slate-300 text-slate-800 font-semibold rounded-xl" x-text="L('打開表單再補', 'Open in form')"></button>
+                            <button type="button" :disabled="!voiceItems.length || voiceItems.some(v => !v.title)" @click="voiceSaveAll()"
+                                class="px-5 py-2 text-sm bg-sky-600 hover:bg-sky-500 disabled:opacity-40 text-white font-semibold rounded-xl"
+                                x-text="voiceItems.length > 1 ? L('直接新增 ' + voiceItems.length + ' 筆', 'Add ' + voiceItems.length + ' tasks') : L('直接新增', 'Add')"></button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
         <!-- ===== 編輯大項 Modal：一次改整組 ===== -->
         <div x-show="groupModal" x-cloak class="fixed inset-0 z-50 overflow-y-auto no-print" role="dialog" aria-modal="true">
             <div class="flex items-center justify-center min-h-screen p-4">
@@ -1531,6 +1695,7 @@
                 gEdit: {},
                 trashModal: false,
                 newGroupModal: false,
+                voiceModal: false, voiceText: '', listening: false, voiceErr: '', _rec: null,
                 ng: {},
                 _formOrig: null,
                 mForm: {},
@@ -2008,6 +2173,71 @@
                     return s ? Math.floor((Date.now() - s) / 864e5) : 0;
                 },
                 waitingOf(t) { return this.asStaff ? (t.waitingForEn || t.waitingFor || '') : (t.waitingFor || t.waitingForEn || ''); },
+
+                // ===== 用講的新增 =====
+                get voiceSupported() { return !!(window.SpeechRecognition || window.webkitSpeechRecognition); },
+                get voiceItems() {
+                    return splitVoiceTasks(this.voiceText).map(t => parseVoiceTask(t, this.memberNames, new Date()))
+                        .map(v => this.asStaff ? { ...v, assignee: this.viewName } : v);
+                },
+                voiceDefaultAssignee() {
+                    return this.asStaff ? this.viewName : (this.selectedMember !== 'All' ? this.selectedMember : (this.memberNames[0] || ''));
+                },
+                openVoice() {
+                    this.voiceText = ''; this.voiceErr = ''; this.voiceModal = true;
+                    if (this.voiceSupported) this.$nextTick(() => this.toggleListen());
+                    else this.$nextTick(() => this.$refs.voiceBox && this.$refs.voiceBox.focus());
+                },
+                closeVoice() { this.stopListen(); this.voiceModal = false; },
+                stopListen() { try { this._rec && this._rec.stop(); } catch (e) {} this.listening = false; },
+                toggleListen() {
+                    if (this.listening) return this.stopListen();
+                    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+                    if (!SR) return;
+                    const rec = new SR();
+                    rec.lang = this.asStaff ? 'en-US' : 'zh-TW';
+                    rec.continuous = true; rec.interimResults = true;
+                    const base = this.voiceText ? this.voiceText.replace(/\s*$/, '') + '\n' : '';
+                    rec.onresult = (e) => {
+                        let txt = '';
+                        for (let i = 0; i < e.results.length; i++) txt += e.results[i][0].transcript;
+                        this.voiceText = base + txt;
+                    };
+                    rec.onerror = (e) => {
+                        this.voiceErr = e.error === 'not-allowed' || e.error === 'service-not-allowed'
+                            ? this.L('麥克風被擋住了：請在瀏覽器網址列旁允許麥克風。或點框框用鍵盤的麥克風 🎤 講。', 'Microphone blocked. Allow it in the browser, or use the keyboard mic 🎤.')
+                            : (e.error === 'no-speech' ? this.L('沒聽到聲音，再按一次麥克風試試。', 'No speech heard, try again.') : this.L('語音辨識出錯：', 'Speech error: ') + e.error);
+                        this.listening = false;
+                    };
+                    rec.onend = () => { this.listening = false; };
+                    this._rec = rec; this.voiceErr = '';
+                    try { rec.start(); this.listening = true; } catch (e) { this.listening = false; }
+                },
+                _voiceForm(v, i) {
+                    const f = {
+                        id: Date.now() + (i || 0), assignee: v.assignee || this.voiceDefaultAssignee(),
+                        title: '', titleEn: '', currentStatusEn: '', proposedSolutionEn: '', managerNotesEn: '',
+                        company: v.company || '', contact: '', phone: '',
+                        status: v.status || 'In Progress', waitingFor: v.waitingFor || '', stars: v.stars || 0,
+                        checkpoint: '', checkpointDate: v.checkpointDate || '', deadline: '', deadlineDate: v.deadlineDate || '',
+                        currentStatus: '', proposedSolution: '', managerNotes: ''
+                    };
+                    if (this.asStaff) f.titleEn = v.title; else f.title = v.title;
+                    return f;
+                },
+                voiceToForm() {
+                    const v = this.voiceItems[0]; if (!v) return;
+                    this.closeVoice();
+                    this.openModal(null);
+                    this.form = this._voiceForm(v, 0); this.form.id = null;
+                },
+                voiceSaveAll() {
+                    const items = this.voiceItems; if (!items.length) return;
+                    this.closeVoice();
+                    items.forEach((v, i) => { this._formOrig = null; this.form = this._voiceForm(v, i); this.saveTask(); });
+                    this.trMsg = this.L('已新增 ' + items.length + ' 筆任務', 'Added ' + items.length + ' task(s)');
+                    setTimeout(() => { if (!this._trBusy && !this.trError) this.trMsg = ''; }, 3000);
+                },
 
                 // ===== 新增大項：一次建好整組 =====
                 openNewGroup() {
