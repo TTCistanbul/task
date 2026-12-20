@@ -24,6 +24,7 @@ import os
 import re
 import sys
 import unicodedata
+import urllib.error
 import urllib.parse
 import urllib.request
 from xml.etree import ElementTree as ET
@@ -92,17 +93,40 @@ News title: {title}
 News text: {text}"""
 
 
+GEMINI_MODELS = [m for m in [os.environ.get("GEMINI_MODEL", "").strip(), "gemini-flash-latest", "gemini-2.5-flash", "gemini-2.0-flash"] if m]
+
+
+def gemini_json(prompt, key, state={}):
+    """直接呼叫 Gemini REST API（不用 google-generativeai 套件，它跟 firebase-admin 的版本衝突）。
+    依序試 GEMINI_MODELS，記住第一個能用的模型。"""
+    models = [state["model"]] if state.get("model") else GEMINI_MODELS
+    last = None
+    for m in models:
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{m}:generateContent?key={urllib.parse.quote(key)}"
+        body = json.dumps({"contents": [{"parts": [{"text": prompt}]}],
+                           "generationConfig": {"responseMimeType": "application/json", "temperature": 0.2}}).encode()
+        req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"})
+        try:
+            r = json.loads(urllib.request.urlopen(req, timeout=60).read())
+        except urllib.error.HTTPError as e:
+            last = f"{m}: HTTP {e.code} {e.read()[:200]!r}"
+            if e.code in (400, 404):      # 模型不存在／已下架 → 換下一個
+                continue
+            raise RuntimeError(last)
+        state["model"] = m
+        text = r["candidates"][0]["content"]["parts"][0]["text"]
+        return json.loads(text)
+    raise RuntimeError(f"沒有可用的 Gemini 模型：{last}")
+
+
 def classify(news):
-    import google.generativeai as genai
     key = os.environ.get("GEMINI_API_KEY", "").strip()
     if not key:
         sys.exit("::error::缺少 GEMINI_API_KEY secret")
-    genai.configure(api_key=key)
-    model = genai.GenerativeModel("gemini-2.0-flash", generation_config={"response_mime_type": "application/json"})
     out = []
     for n in news:
         try:
-            c = json.loads(model.generate_content(PROMPT.format(shows=", ".join(SHOWS), **n)).text)
+            c = gemini_json(PROMPT.format(shows=", ".join(SHOWS), **n), key)
         except Exception as e:
             print(f"::warning::判讀失敗：{n['title'][:60]}：{e}")
             continue
