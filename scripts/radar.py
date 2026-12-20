@@ -96,7 +96,7 @@ News items:
 {items}"""
 
 
-GEMINI_MODELS = [m for m in [os.environ.get("GEMINI_MODEL", "").strip(), "gemini-flash-latest", "gemini-2.5-flash", "gemini-2.0-flash"] if m]
+GEMINI_MODELS = [m for m in [os.environ.get("GEMINI_MODEL", "").strip(), "gemini-2.5-flash-lite", "gemini-2.5-flash", "gemini-flash-latest"] if m]
 
 
 def gemini_json(prompt, key, state={}):
@@ -107,13 +107,14 @@ def gemini_json(prompt, key, state={}):
     for m in models:
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{m}:generateContent?key={urllib.parse.quote(key)}"
         body = json.dumps({"contents": [{"parts": [{"text": prompt}]}],
-                           "generationConfig": {"responseMimeType": "application/json", "temperature": 0.2}}).encode()
+                           "generationConfig": {"responseMimeType": "application/json", "temperature": 0.2,
+                                                **({"thinkingConfig": {"thinkingBudget": 0}} if "2.5" in m else {})}}).encode()
         req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"})
         try:
-            r = json.loads(urllib.request.urlopen(req, timeout=60).read())
+            r = json.loads(urllib.request.urlopen(req, timeout=180).read())
         except urllib.error.HTTPError as e:
             last = f"{m}: HTTP {e.code} {e.read()[:200]!r}"
-            if e.code in (400, 404):      # 模型不存在／已下架 → 換下一個
+            if e.code in (400, 404, 429):  # 模型不存在／已下架，或這個模型的額度用完 → 換下一個
                 continue
             raise RuntimeError(last)
         state["model"] = m
