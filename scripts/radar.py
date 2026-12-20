@@ -149,6 +149,8 @@ def classify(news):
                     print(f"Gemini 額度暫時用完，等 {30 * (attempt + 1)} 秒再試")
                     time.sleep(30 * (attempt + 1))
                     continue
+                if isinstance(e, ValueError) and attempt == 0:   # Gemini 偶爾回傳壞掉的 JSON：再問一次
+                    continue
                 print(f"::warning::判讀失敗（第 {b // BATCH + 1} 批）：{str(e)[:200]}")
                 break
         for c in (res if isinstance(res, list) else []):
