@@ -613,6 +613,33 @@
                 </div>
             </section>
 
+            <!-- ===== 本週買主雷達：每週一由 GitHub Actions（scripts/radar.py）建成任務，這裡是總覽 ===== -->
+            <section x-show="isManager && !asStaff && radarTasks.length" class="due-block no-print mb-6">
+                <div class="due-head">
+                    <i class="fa-solid fa-satellite-dish text-lg" style="color:#f3c9ad"></i>
+                    <div class="flex-1 min-w-0">
+                        <div class="text-base font-bold" x-text="'本週買主雷達（' + radarDone + '／' + radarTasks.length + ' 已完成）'"></div>
+                        <div class="sub" x-text="'每週一從土耳其投資新聞自動產生 · ' + radarWeekLabel"></div>
+                    </div>
+                    <button type="button" @click="radarCollapsed = !radarCollapsed; try { localStorage.setItem('task_radar_collapsed', radarCollapsed ? '1' : '') } catch (e) {}"
+                            class="text-xs font-semibold px-3 py-1.5 rounded-lg" style="background:rgba(255,255,255,.15);color:#fff" x-text="radarCollapsed ? '展開' : '收合'"></button>
+                </div>
+                <div x-show="!radarCollapsed" class="px-3 py-3 space-y-2">
+                    <template x-for="t in radarTasks" :key="t.id">
+                        <button type="button" @click="goToTask(t)" class="w-full text-left flex items-start gap-3 rounded-xl px-3 py-2 border"
+                                :style="t.status === 'Completed' ? 'background:#eef2f1;border-color:#d6dedc' : 'background:#fff;border-color:#c3dedb'">
+                            <span class="shrink-0 px-2 py-0.5 rounded-md text-xs font-bold" :style="badgeStyle(t.assignee)" x-text="t.assignee"></span>
+                            <div class="min-w-0 flex-1">
+                                <div class="text-sm font-bold" style="color:#2f3b3b" :class="{'line-through': t.status === 'Completed'}" x-text="t.company"></div>
+                                <div class="text-[11px]" style="color:#6b7a78" x-text="(t.managerNotes || '').split('\n').slice(0, 2).join(' · ')"></div>
+                            </div>
+                            <span class="shrink-0 text-[11px] font-semibold" :style="t.status === 'Completed' ? 'color:#1f4b4f' : 'color:#7a5410'"
+                                  x-text="t.status === 'Completed' ? '✓ 完成' : (t.status === 'In Progress' ? '進行中' : t.status === 'Pending' ? '等待中' : '未開始')"></span>
+                        </button>
+                    </template>
+                </div>
+            </section>
+
             <!-- Summary Dashboard Cards -->
             <div class="eqgrid gap-5 mb-6 no-print" :style="`--cols:${Math.min(memberNames.length + 1, 4)}`">
                 <!-- Overall Completion Stats -->
@@ -1796,6 +1823,7 @@
                 newGroupModal: false,
                 ebs: {}, ebsAll: false, EBS_SHEET: 'https://docs.google.com/spreadsheets/d/1aFR82hgzjJqA4_yOtLV1eD4qQs7UO1MI/edit',
                 ebsCollapsed: (function () { try { return !!localStorage.getItem('task_ebs_collapsed'); } catch (e) { return false; } })(),
+                radarCollapsed: (function () { try { return !!localStorage.getItem('task_radar_collapsed'); } catch (e) { return false; } })(),
                 voiceModal: false, voiceText: '', listening: false, voiceErr: '', _rec: null,
                 ng: {},
                 _formOrig: null,
@@ -2336,6 +2364,15 @@
                     this.goToDue({ key: this.groupKey(t), count: 1, ids: [t.id] });
                     if (t.status === 'Completed') this.viewMode = 'All';
                 },
+                // ===== 本週買主雷達：最新一週 radarWeek 的任務 =====
+                get radarTasks() {
+                    const all = (this.allTasks || []).filter(t => !t.deleted && t.radarWeek);
+                    if (!all.length) return [];
+                    const wk = all.map(t => t.radarWeek).sort().pop();
+                    return all.filter(t => t.radarWeek === wk).sort((a, b) => (a.status === 'Completed') - (b.status === 'Completed') || String(a.assignee).localeCompare(String(b.assignee)));
+                },
+                get radarDone() { return this.radarTasks.filter(t => t.status === 'Completed').length; },
+                get radarWeekLabel() { const t = this.radarTasks[0]; return t ? (t.title || '').replace('買主雷達 ', '') : ''; },
                 get ebsSoonCount() { return this.ebsList.filter(e => e.days <= 30).length; },
                 get ebsSyncedLabel() {
                     const t = this.ebs.syncedAt; const d = t && t.toDate ? t.toDate() : null;
