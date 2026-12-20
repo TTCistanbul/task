@@ -76,21 +76,24 @@ def fetch_news(days=7):
 SHOWS = ["TIMTOS", "TAIPEI AMPA", "FOOD TAIPEI", "TAIPEI PACK", "TAITRONICS", "Energy Taiwan", "COMPUTEX",
          "Taipei Cycle", "Medical Taiwan", "TaiSPO", "DG Taiwan", "none"]
 PROMPT = """You read Turkish business news for a Taiwanese trade office in Istanbul that finds Turkish buyers for Taiwanese products.
-Return ONLY a JSON object with these keys, using only facts stated in the news item:
+Below are numbered news items. Return ONLY a JSON array. Include an object ONLY for items where a Turkish company or industry
+invests, expands, builds a plant or buys machines/equipment AND Taiwan could sell something into it. Skip politics, power cuts,
+general economy, and items where Taiwan is a poor fit. Each object has these keys, using only facts stated in that item:
+i            : the item number
 company      : the Turkish company that invests or buys ("" if no single company is named)
 web          : its website domain if stated, else ""
 industry     : short Turkish industry name, then " · " and Traditional Chinese (e.g. "Ambalaj · 包裝")
 what_tr      : what they invest in or buy, one short Turkish sentence
 what_zh      : the same in Traditional Chinese
 amount       : amount as written, else ""
-taiwan_fit   : Taiwanese products that could be offered, in Traditional Chinese; "" if Taiwan is a poor fit
+taiwan_fit   : Taiwanese products that could be offered, in Traditional Chinese
 show         : the best Taiwan trade show from this list: {shows}
 priority     : true only for machine tools & metalworking, smart manufacturing, auto parts & EV supply chain, plastics & packaging machinery, green energy / storage / recycling
 opener_tr    : one polite Turkish sentence a colleague can open a call or email with, referring to the news
 opener_zh    : the same in Traditional Chinese
-action_zh    : only when company is "": what the team should do, in Traditional Chinese (e.g. which buyer group to call)
-News title: {title}
-News text: {text}"""
+action_zh    : only when company is "": what the team should do, in Traditional Chinese
+News items:
+{items}"""
 
 
 GEMINI_MODELS = [m for m in [os.environ.get("GEMINI_MODEL", "").strip(), "gemini-flash-latest", "gemini-2.5-flash", "gemini-2.0-flash"] if m]
@@ -119,22 +122,43 @@ def gemini_json(prompt, key, state={}):
     raise RuntimeError(f"沒有可用的 Gemini 模型：{last}")
 
 
+BATCH = 15          # 每次送幾則新聞給 Gemini（免費額度有每分鐘次數限制，合併送比較省）
+KEEP = re.compile(r"yat[ıi]r[ıi]m|fabrika|tesis|kapasite|te[sş]vik|makine|makina|hat|[üu]retim|kuruyor|al[ıi]m|ihracat|sipari[sş]", re.I)
+DROP = re.compile(r"kesinti|erdo[gğ]an|se[cç]im|deprem|ma[cç]|futbol|faiz karar", re.I)
+
+
 def classify(news):
+    import time
     key = os.environ.get("GEMINI_API_KEY", "").strip()
     if not key:
         sys.exit("::error::缺少 GEMINI_API_KEY secret")
+    news = [n for n in news if KEEP.search(n["title"]) and not DROP.search(n["title"])]
+    print(f"關鍵字篩過後 {len(news)} 則")
     out = []
-    for n in news:
-        try:
-            c = gemini_json(PROMPT.format(shows=", ".join(SHOWS), **n), key)
-        except Exception as e:
-            print(f"::warning::判讀失敗：{n['title'][:60]}：{e}")
-            continue
-        if isinstance(c, list):
-            c = c[0] if c else {}
-        if c.get("show") in ("", "none", None) or not c.get("taiwan_fit"):
-            continue    # 台灣賣不進去的（例如紡織機買歐洲品牌）不列
-        out.append({**n, **c})
+    for b in range(0, len(news), BATCH):
+        chunk = news[b:b + BATCH]
+        items = "\n".join(f"[{j}] {n['title']} — {n.get('text', '')[:400]}" for j, n in enumerate(chunk))
+        res = None
+        for attempt in range(4):
+            try:
+                res = gemini_json(PROMPT.format(shows=", ".join(SHOWS), items=items), key)
+                break
+            except Exception as e:
+                if "429" in str(e) and attempt < 3:
+                    print(f"Gemini 額度暫時用完，等 {30 * (attempt + 1)} 秒再試")
+                    time.sleep(30 * (attempt + 1))
+                    continue
+                print(f"::warning::判讀失敗（第 {b // BATCH + 1} 批）：{str(e)[:200]}")
+                break
+        for c in (res if isinstance(res, list) else []):
+            try:
+                n = chunk[int(c.get("i"))]
+            except Exception:
+                continue
+            if c.get("show") in ("", "none", None) or not c.get("taiwan_fit"):
+                continue
+            out.append({**n, **c})
+        time.sleep(5)
     print(f"跟台灣有關的訊號 {len(out)} 則")
     return out
 
@@ -220,7 +244,12 @@ def build_tasks(sigs, buyers, ebs_items, recent_keys, now, emails=None):
         s["_db"] = "未比對" if buyers is None else ("資料庫已有" + (f"（{b['grade']}）" if b and b.get("grade") else "") if b else "新開發候選")
         s["_score"] = (3 if s.get("company") else 0) + (2 if s.get("priority") else 0) + (1 if s.get("amount") else 0) \
                       + (1 if b and b.get("grade") in ("A", "B") else 0)
-    named = [s for s in sigs if s.get("company") and ckey(s["company"]) not in recent_keys]
+    named, seen = [], set(recent_keys)
+    for s in sorted([x for x in sigs if x.get("company")], key=lambda x: -x["_score"]):
+        k = ckey(s["company"])
+        if k and k not in seen:
+            seen.add(k)
+            named.append(s)
     named.sort(key=lambda s: -s["_score"])
     named = named[:TOP]
     industry = [s for s in sigs if not s.get("company")][:3]
