@@ -1,0 +1,271 @@
+#!/usr/bin/env python3
+"""
+買主需求雷達：每週一把「本週優先聯絡」的土耳其公司放進任務追蹤表
+
+  python scripts/radar.py              # 抓新聞 → Gemini 判讀 → 比對買主資料庫 → 寫進 taskTracker
+  python scripts/radar.py --dry-run    # 只印出會建立哪些任務，不寫入
+  python scripts/radar.py --from data.json --dry-run   # 用已判讀好的訊號（測試用，跳過抓新聞和 Gemini）
+
+任務長什麼樣子：
+  - 每週一個大項「買主雷達 W52（12/21）」，每家公司一個子項（同一個 groupId）
+  - 子項依「對應展覽」指派給該展的承辦人（從業務執行管控表的 PM 欄，taskTracker/_ebs）；找不到就給 Eva
+    → 同一週的大項會出現在不同人的區塊裡，各自只看到自己那幾家
+  - 沒點名公司的產業訊號（例如「某車廠擴產，去找它的供應商」）也給 Eva，一則一項
+  - 過去 8 週已經出現過的公司不再重複建立
+
+GitHub Secrets：
+  FIREBASE_SERVICE_ACCOUNT          任務追蹤表（office-checkin-855a6），已經有了
+  GEMINI_API_KEY                    Gemini（可沿用經濟日報那把）
+  BUYER_FIREBASE_SERVICE_ACCOUNT    （可選）找買主資料庫（buyer-c7221）；沒有就不比對，任務上標「未比對」
+"""
+import datetime as dt
+import json
+import os
+import re
+import sys
+import unicodedata
+import urllib.parse
+import urllib.request
+from xml.etree import ElementTree as ET
+
+TRT = dt.timezone(dt.timedelta(hours=3))
+DEFAULT_OWNER = "Eva"
+TOP = 10            # 每週最多幾家公司
+REPEAT_WEEKS = 8    # 幾週內出現過的公司不再重複
+
+# ---------- 1. 抓新聞（Google News RSS，最近 7 天） ----------
+QUERIES = [
+    "yatırım teşvik belgesi aldı",
+    "KAP makine yatırımı",
+    "kapasite artışı yeni fabrika",
+    "otomotiv yan sanayi yatırım",
+    "takım tezgahı yatırım",
+    "ambalaj makine yatırımı",
+    "plastik enjeksiyon yatırım",
+    "enerji depolama tesis yatırım",
+]
+
+
+def fetch_news(days=7):
+    out, seen = [], set()
+    for q in QUERIES:
+        url = "https://news.google.com/rss/search?" + urllib.parse.urlencode(
+            {"q": f"{q} when:{days}d", "hl": "tr", "gl": "TR", "ceid": "TR:tr"})
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+            root = ET.fromstring(urllib.request.urlopen(req, timeout=30).read())
+        except Exception as e:
+            print(f"::warning::抓不到「{q}」：{e}")
+            continue
+        for it in root.iter("item"):
+            title = (it.findtext("title") or "").strip()
+            key = re.sub(r"\W+", "", title.lower())[:80]
+            if not title or key in seen:
+                continue
+            seen.add(key)
+            src = it.find("source")
+            out.append({"title": title, "link": it.findtext("link") or "", "date": it.findtext("pubDate") or "",
+                        "source": src.text if src is not None else "",
+                        "text": re.sub(r"<[^>]+>", " ", it.findtext("description") or "")})
+    print(f"新聞 {len(out)} 則")
+    return out
+
+
+# ---------- 2. Gemini 判讀 ----------
+SHOWS = ["TIMTOS", "TAIPEI AMPA", "FOOD TAIPEI", "TAIPEI PACK", "TAITRONICS", "Energy Taiwan", "COMPUTEX",
+         "Taipei Cycle", "Medical Taiwan", "TaiSPO", "DG Taiwan", "none"]
+PROMPT = """You read Turkish business news for a Taiwanese trade office in Istanbul that finds Turkish buyers for Taiwanese products.
+Return ONLY a JSON object with these keys, using only facts stated in the news item:
+company      : the Turkish company that invests or buys ("" if no single company is named)
+web          : its website domain if stated, else ""
+industry     : short Turkish industry name, then " · " and Traditional Chinese (e.g. "Ambalaj · 包裝")
+what_tr      : what they invest in or buy, one short Turkish sentence
+what_zh      : the same in Traditional Chinese
+amount       : amount as written, else ""
+taiwan_fit   : Taiwanese products that could be offered, in Traditional Chinese; "" if Taiwan is a poor fit
+show         : the best Taiwan trade show from this list: {shows}
+priority     : true only for machine tools & metalworking, smart manufacturing, auto parts & EV supply chain, plastics & packaging machinery, green energy / storage / recycling
+opener_tr    : one polite Turkish sentence a colleague can open a call or email with, referring to the news
+opener_zh    : the same in Traditional Chinese
+action_zh    : only when company is "": what the team should do, in Traditional Chinese (e.g. which buyer group to call)
+News title: {title}
+News text: {text}"""
+
+
+def classify(news):
+    import google.generativeai as genai
+    key = os.environ.get("GEMINI_API_KEY", "").strip()
+    if not key:
+        sys.exit("::error::缺少 GEMINI_API_KEY secret")
+    genai.configure(api_key=key)
+    model = genai.GenerativeModel("gemini-2.0-flash", generation_config={"response_mime_type": "application/json"})
+    out = []
+    for n in news:
+        try:
+            c = json.loads(model.generate_content(PROMPT.format(shows=", ".join(SHOWS), **n)).text)
+        except Exception as e:
+            print(f"::warning::判讀失敗：{n['title'][:60]}：{e}")
+            continue
+        if isinstance(c, list):
+            c = c[0] if c else {}
+        if c.get("show") in ("", "none", None) or not c.get("taiwan_fit"):
+            continue    # 台灣賣不進去的（例如紡織機買歐洲品牌）不列
+        out.append({**n, **c})
+    print(f"跟台灣有關的訊號 {len(out)} 則")
+    return out
+
+
+# ---------- 3. 比對買主資料庫（找買主工具的 buyers） ----------
+LEGAL = r"\b(sanayi+|sanayii|san|ticaret|tic|ve|ltd|sti|limited|sirketi|anonim|as|a\.s|makina|makine|ith|ihr|dis|ic|tek|teknolojileri)\b\.?"
+
+
+def ckey(name):
+    s = unicodedata.normalize("NFD", str(name or "").replace("ı", "i").replace("İ", "I")).encode("ascii", "ignore").decode().lower()
+    return re.sub(r"[^a-z0-9]+", "", re.sub(LEGAL, " ", s))
+
+
+def dom(web):
+    w = re.sub(r"^https?://", "", str(web or "").lower()).replace("www.", "").split("/")[0]
+    return w if "." in w else ""
+
+
+def load_buyers():
+    raw = os.environ.get("BUYER_FIREBASE_SERVICE_ACCOUNT", "").strip()
+    if not raw:
+        print("沒有 BUYER_FIREBASE_SERVICE_ACCOUNT：不比對買主資料庫")
+        return None
+    import firebase_admin
+    from firebase_admin import credentials, firestore
+    app = firebase_admin.initialize_app(credentials.Certificate(json.loads(raw)), name="buyer")
+    docs = firestore.client(app).collection("buyers").stream()
+    out = [{"company": d.get("company"), "web": d.get("web"), "grade": d.get("grade")} for d in (x.to_dict() for x in docs)]
+    print(f"買主資料庫 {len(out)} 家")
+    return out
+
+
+def find_buyer(sig, buyers):
+    k = ckey(sig.get("company"))
+    if k:
+        for b in buyers:
+            if ckey(b["company"]) == k:
+                return b
+        if len(k) >= 4:
+            for b in buyers:
+                bk = ckey(b["company"])
+                if bk and (k in bk or bk in k):
+                    return b
+    d = dom(sig.get("web"))
+    if d:
+        return next((b for b in buyers if dom(b.get("web")) == d), None)
+    return None
+
+
+# ---------- 4. 寫進任務追蹤表 ----------
+def tracker():
+    import firebase_admin
+    from firebase_admin import credentials, firestore
+    raw = os.environ.get("FIREBASE_SERVICE_ACCOUNT", "").strip()
+    if not raw:
+        sys.exit("::error::缺少 FIREBASE_SERVICE_ACCOUNT secret")
+    if not any(a.name == "[DEFAULT]" for a in firebase_admin._apps.values()):
+        firebase_admin.initialize_app(credentials.Certificate(json.loads(raw)))
+    return firestore.client()
+
+
+def owner_for(show, ebs_items):
+    """依展覽找承辦人：管控表裡名稱含這個展的項目，第一位 PM"""
+    s = (show or "").lower().replace("food taipei (taipei pack)", "taipei pack")
+    words = [w for w in re.split(r"[^a-z0-9]+", s) if len(w) >= 4 and not w.isdigit() and w not in ("taipei", "taiwan")] or [s]
+    for it in ebs_items:
+        name = (it.get("name") or "").lower()
+        if any(w in name for w in words) and it.get("pm"):
+            return it["pm"][0]
+    return DEFAULT_OWNER
+
+
+def build_tasks(sigs, buyers, ebs_items, recent_keys, now, emails=None):
+    emails = emails or {}
+    monday = (now - dt.timedelta(days=now.weekday())).date()
+    friday = monday + dt.timedelta(days=4)
+    week = f"W{monday.isocalendar()[1]:02d}"
+    gid = f"radar-{monday.isoformat()}"
+    title = f"買主雷達 {week}（{monday.month}/{monday.day}）"
+    title_en = f"Buyer radar {week} ({monday.day}.{monday.month:02d})"
+    for s in sigs:
+        b = find_buyer(s, buyers) if (buyers is not None and s.get("company")) else None
+        s["_db"] = "未比對" if buyers is None else ("資料庫已有" + (f"（{b['grade']}）" if b and b.get("grade") else "") if b else "新開發候選")
+        s["_score"] = (3 if s.get("company") else 0) + (2 if s.get("priority") else 0) + (1 if s.get("amount") else 0) \
+                      + (1 if b and b.get("grade") in ("A", "B") else 0)
+    named = [s for s in sigs if s.get("company") and ckey(s["company"]) not in recent_keys]
+    named.sort(key=lambda s: -s["_score"])
+    named = named[:TOP]
+    industry = [s for s in sigs if not s.get("company")][:3]
+    base = int(now.timestamp() * 1000)
+    tasks = []
+    for i, s in enumerate(named + industry):
+        who = owner_for(s.get("show"), ebs_items) if s.get("company") else DEFAULT_OWNER
+        facts = "\n".join(x for x in [
+            f"{s.get('what_zh', '')}" + (f"（{s['amount']}）" if s.get("amount") else ""),
+            f"對應展覽：{s.get('show', '')}｜可推：{s.get('taiwan_fit', '')}",
+            f"資料庫：{s['_db']}" if s.get("company") else s.get("action_zh", ""),
+            f"新聞：{s.get('source', '')} {s.get('link', '')}",
+        ] if x)
+        facts_tr = "\n".join(x for x in [
+            s.get("what_tr", ""), f"Fuar: {s.get('show', '')}", f"Haber: {s.get('source', '')} {s.get('link', '')}"] if x)
+        tasks.append({
+            "id": base + i, "groupId": gid, "assignee": who, "assigneeEmail": emails.get(who, ""), "radarKey": ckey(s.get("company")) or f"ind-{i}",
+            "radarWeek": monday.isoformat(),
+            "title": title, "titleEn": title_en,
+            "company": s.get("company") or f"產業訊號：{s.get('industry', '')}",
+            "contact": "", "phone": "",
+            "status": "Not Started", "stars": 3 if s.get("priority") else 2, "waitingFor": "",
+            "checkpoint": "", "checkpointDate": "", "deadline": "", "deadlineDate": friday.isoformat(),
+            "currentStatus": "", "currentStatusEn": "",
+            "proposedSolution": s.get("opener_zh", "") or s.get("action_zh", ""),
+            "proposedSolutionEn": s.get("opener_tr", ""),
+            "managerNotes": facts, "managerNotesEn": facts_tr,
+            "log": [{"at": base, "by": "買主雷達", "status": "Not Started", "text": "每週買主雷達自動建立"}],
+            "createdAt": base, "createdBy": "買主雷達",
+        })
+    return tasks
+
+
+def main():
+    args = sys.argv[1:]
+    dry = "--dry-run" in args
+    now = dt.datetime.now(TRT)
+    if "--from" in args:
+        sigs = json.load(open(args[args.index("--from") + 1], encoding="utf-8"))
+    else:
+        sigs = classify(fetch_news())
+    buyers = load_buyers()
+    client = None if dry and "--from" in args else tracker()
+    ebs_items, recent, emails = [], set(), {}
+    if client:
+        m = client.collection("taskTracker").document("_members").get()
+        emails = {x.get("name"): (x.get("email") or "").strip().lower() for x in ((m.to_dict() or {}).get("members", []) if m.exists else [])}
+        e = client.collection("taskTracker").document("_ebs").get()
+        ebs_items = (e.to_dict() or {}).get("items", []) if e.exists else []
+        since = (now - dt.timedelta(weeks=REPEAT_WEEKS)).date().isoformat()
+        for d in client.collection("taskTracker").where("radarWeek", ">=", since).stream():
+            recent.add(d.to_dict().get("radarKey"))
+    tasks = build_tasks(sigs, buyers, ebs_items, recent, now, emails)
+    for t in tasks:
+        print(f"→ {t['assignee']:<8} {t['company'][:40]:<40} {t['managerNotes'].splitlines()[1][:60]}")
+    if not tasks:
+        print("本週沒有新的公司")
+        return
+    if dry:
+        print(f"（dry-run）不寫入，共 {len(tasks)} 項")
+        return
+    from firebase_admin import firestore
+    batch = client.batch()
+    for t in tasks:
+        batch.set(client.collection("taskTracker").document(str(t["id"])),
+                  {**t, "updatedBy": "radar", "updatedAt": firestore.SERVER_TIMESTAMP})
+    batch.commit()
+    print(f"已建立 {len(tasks)} 項任務")
+
+
+if __name__ == "__main__":
+    main()

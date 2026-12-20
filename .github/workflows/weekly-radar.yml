@@ -1,0 +1,29 @@
+name: Weekly buyer radar
+
+# 每週一早上把「買主雷達」本週名單建成任務（Türkiye 時間約 07:47；GitHub 排程可能晚一點，週名單沒關係）
+# 手動跑：Actions → Weekly buyer radar → Run workflow（預設 dry-run，只印出不寫入）
+on:
+  schedule:
+    - cron: '47 4 * * 1'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: '只印出會建立哪些任務，不寫入'
+        type: boolean
+        default: true
+
+jobs:
+  radar:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - run: pip install firebase-admin google-generativeai
+      - name: Build this week's radar tasks
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          BUYER_FIREBASE_SERVICE_ACCOUNT: ${{ secrets.BUYER_FIREBASE_SERVICE_ACCOUNT }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: python scripts/radar.py ${{ (github.event_name == 'workflow_dispatch' && inputs.dry_run) && '--dry-run' || '' }}
