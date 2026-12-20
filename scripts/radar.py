@@ -190,7 +190,7 @@ def build_tasks(sigs, buyers, ebs_items, recent_keys, now, emails=None):
     week = f"W{monday.isocalendar()[1]:02d}"
     gid = f"radar-{monday.isoformat()}"
     title = f"買主雷達 {week}（{monday.month}/{monday.day}）"
-    title_en = f"Buyer radar {week} ({monday.day}.{monday.month:02d})"
+    title_en = f"Alıcı radarı {week} ({monday.day}.{monday.month:02d})"   # 同事看英文欄位，這裡放土文
     for s in sigs:
         b = find_buyer(s, buyers) if (buyers is not None and s.get("company")) else None
         s["_db"] = "未比對" if buyers is None else ("資料庫已有" + (f"（{b['grade']}）" if b and b.get("grade") else "") if b else "新開發候選")
