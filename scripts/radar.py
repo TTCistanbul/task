@@ -11,7 +11,7 @@
   - 子項依「對應展覽」指派給該展的承辦人（從業務執行管控表的 PM 欄，taskTracker/_ebs）；找不到就給 Eva
     → 同一週的大項會出現在不同人的區塊裡，各自只看到自己那幾家
   - 沒點名公司的產業訊號（例如「某車廠擴產，去找它的供應商」）也給 Eva，一則一項
-  - 過去 8 週已經出現過的公司不再重複建立
+  - 同一家公司 30 天內只出現一次（不管手動跑幾次）
 
 GitHub Secrets：
   FIREBASE_SERVICE_ACCOUNT          任務追蹤表（office-checkin-855a6），已經有了
@@ -32,7 +32,7 @@ from xml.etree import ElementTree as ET
 TRT = dt.timezone(dt.timedelta(hours=3))
 DEFAULT_OWNER = "Eva"
 TOP = 10            # 每週最多幾家公司
-REPEAT_WEEKS = 8    # 幾週內出現過的公司不再重複
+REPEAT_DAYS = 30    # 同一家公司 30 天內只出現一次
 
 # ---------- 1. 抓新聞（Google News RSS，最近 7 天） ----------
 QUERIES = [
@@ -312,7 +312,7 @@ def main():
         emails = {x.get("name"): (x.get("email") or "").strip().lower() for x in ((m.to_dict() or {}).get("members", []) if m.exists else [])}
         e = client.collection("taskTracker").document("_ebs").get()
         ebs_items = (e.to_dict() or {}).get("items", []) if e.exists else []
-        since = (now - dt.timedelta(weeks=REPEAT_WEEKS)).date().isoformat()
+        since = (now - dt.timedelta(days=REPEAT_DAYS)).date().isoformat()
         for d in client.collection("taskTracker").where("radarWeek", ">=", since).stream():
             recent.add(d.to_dict().get("radarKey"))
     tasks = build_tasks(sigs, buyers, ebs_items, recent, now, emails)
