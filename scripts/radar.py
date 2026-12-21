@@ -113,7 +113,10 @@ def gemini_json(prompt, key, state={}):
         try:
             r = json.loads(urllib.request.urlopen(req, timeout=180).read())
         except urllib.error.HTTPError as e:
-            last = f"{m}: HTTP {e.code} {e.read()[:200]!r}"
+            msg = e.read().decode("utf-8", "ignore")
+            hint = re.search(r'"message":\s*"([^"]{0,160})', msg)
+            last = f"{m}: HTTP {e.code} {hint.group(1) if hint else msg[:160]}"
+            print(f"  · {last}")
             if e.code in (400, 404, 429, 500, 503):  # 模型不存在／下架、額度用完、或暫時太忙 → 換下一個
                 continue
             raise RuntimeError(last)
