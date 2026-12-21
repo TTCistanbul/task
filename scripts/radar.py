@@ -52,11 +52,18 @@ def fetch_news(days=7):
     for q in QUERIES:
         url = "https://news.google.com/rss/search?" + urllib.parse.urlencode(
             {"q": f"{q} when:{days}d", "hl": "tr", "gl": "TR", "ceid": "TR:tr"})
-        try:
-            req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-            root = ET.fromstring(urllib.request.urlopen(req, timeout=30).read())
-        except Exception as e:
-            print(f"::warning::抓不到「{q}」：{e}")
+        import time
+        root = None
+        for wait in (0, 10, 30, 60):          # Google News 偶爾回 503：等一下再試
+            time.sleep(wait or 2)
+            try:
+                req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (compatible; TTC-radar)"})
+                root = ET.fromstring(urllib.request.urlopen(req, timeout=30).read())
+                break
+            except Exception as e:
+                err = e
+        if root is None:
+            print(f"::warning::抓不到「{q}」：{err}")
             continue
         for it in root.iter("item"):
             title = (it.findtext("title") or "").strip()
