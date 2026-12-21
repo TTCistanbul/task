@@ -1,10 +1,10 @@
 name: Weekly buyer radar
 
-# 每週一早上把「買主雷達」本週名單建成任務（Türkiye 時間約 07:47；GitHub 排程可能晚一點，週名單沒關係）
+# 每週一把「買主雷達」本週名單建成任務（Türkiye 時間約 11:23，在 Gemini 免費額度每天重置之後；GitHub 排程可能晚一點）
 # 手動跑：Actions → Weekly buyer radar → Run workflow（預設 dry-run，只印出不寫入）
 on:
   schedule:
-    - cron: '47 4 * * 1'
+    - cron: '23 8 * * 1'
   workflow_dispatch:
     inputs:
       dry_run:

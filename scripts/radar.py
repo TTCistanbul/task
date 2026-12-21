@@ -114,7 +114,7 @@ def gemini_json(prompt, key, state={}):
             r = json.loads(urllib.request.urlopen(req, timeout=180).read())
         except urllib.error.HTTPError as e:
             last = f"{m}: HTTP {e.code} {e.read()[:200]!r}"
-            if e.code in (400, 404, 429):  # 模型不存在／已下架，或這個模型的額度用完 → 換下一個
+            if e.code in (400, 404, 429, 500, 503):  # 模型不存在／下架、額度用完、或暫時太忙 → 換下一個
                 continue
             raise RuntimeError(last)
         state["model"] = m
@@ -145,8 +145,8 @@ def classify(news):
                 res = gemini_json(PROMPT.format(shows=", ".join(SHOWS), items=items), key)
                 break
             except Exception as e:
-                if "429" in str(e) and attempt < 3:
-                    print(f"Gemini 額度暫時用完，等 {30 * (attempt + 1)} 秒再試")
+                if ("429" in str(e) or "503" in str(e)) and attempt < 3:
+                    print(f"Gemini 額度用完或太忙，等 {30 * (attempt + 1)} 秒再試")
                     time.sleep(30 * (attempt + 1))
                     continue
                 if isinstance(e, ValueError) and attempt == 0:   # Gemini 偶爾回傳壞掉的 JSON：再問一次
