@@ -96,7 +96,7 @@ News items:
 {items}"""
 
 
-GEMINI_MODELS = [m for m in [os.environ.get("GEMINI_MODEL", "").strip(), "gemini-2.5-flash-lite", "gemini-2.5-flash", "gemini-flash-latest"] if m]
+GEMINI_MODELS = [m for m in [os.environ.get("GEMINI_MODEL", "").strip(), "gemini-3.5-flash-lite", "gemini-flash-lite-latest", "gemini-flash-latest"] if m]
 
 
 def gemini_json(prompt, key, state={}):
